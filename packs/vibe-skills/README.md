@@ -1,5 +1,7 @@
 # vibe-skills
 
+[![vibe-skills](https://img.shields.io/badge/dynamic/json?url=https://github.com/GoncaloJoaoCorreia/agent-packs/releases/latest/download/manifest.json&query=%24%5B%27packs%27%5D%5B%27vibe-skills%27%5D%5B%27version%27%5D&label=vibe-skills)](https://github.com/GoncaloJoaoCorreia/agent-packs/releases/latest)
+
 Skills for [Mistral Vibe](https://github.com/mistralai/mistral-vibe), kept in one
 place so the same skills work on your **local CLI** and in **cloud Vibe** (Vibe Work
 at chat.mistral.ai and cloud sessions).

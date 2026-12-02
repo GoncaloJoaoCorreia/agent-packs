@@ -2,7 +2,7 @@
 
 [![test](https://github.com/GoncaloJoaoCorreia/agent-packs/actions/workflows/test.yml/badge.svg)](https://github.com/GoncaloJoaoCorreia/agent-packs/actions/workflows/test.yml)
 [![build](https://github.com/GoncaloJoaoCorreia/agent-packs/actions/workflows/release.yml/badge.svg)](https://github.com/GoncaloJoaoCorreia/agent-packs/actions/workflows/release.yml)
-[![release](https://img.shields.io/github/release/GoncaloJoaoCorreia/agent-packs?display_name=tag)](https://github.com/GoncaloJoaoCorreia/agent-packs/releases/latest)
+[![open-driver](https://img.shields.io/badge/dynamic/json?url=https://github.com/GoncaloJoaoCorreia/agent-packs/releases/latest/download/manifest.json&query=%24%5B%27packs%27%5D%5B%27open-driver%27%5D%5B%27version%27%5D&label=open-driver)](https://github.com/GoncaloJoaoCorreia/agent-packs/releases/latest)
 [![license](https://img.shields.io/badge/license-Unlicense-blue)](../../UNLICENSE)
 
 The **open-driver** pack of [agent-packs](../../README.md) — a library of
