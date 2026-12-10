@@ -113,14 +113,24 @@ echo "ok: --plain with pack args installs non-interactively"
 
 echo "== TUI picker smoke (pty via script(1), skipped when unavailable) =="
 if command -v script >/dev/null 2>&1; then
+  # the TUI starts its cursor on the first pack (packs/*/pack.conf in LC_ALL=C sort order)
+  tui_first=$(for c in packs/*/pack.conf; do basename "$(dirname "$c")"; done | LC_ALL=C sort | head -n 1)
+  tui_first_prefix=$(
+    (
+      unset PACK_META_PREFIX
+      # shellcheck disable=SC1090
+      . "packs/$tui_first/pack.conf"
+      printf '%s' "${PACK_META_PREFIX:-}"
+    )
+  )
   printf ' \r' | script -qec "sh install.sh --source --dest \"$smoke_tmp/tui-cfg\"" /dev/null >/dev/null 2>&1
-  [ -f "$smoke_tmp/tui-cfg/agent-packs.open-driver.manifest" ] \
-    || { echo "FAIL: TUI space+enter did not install the selected (first) pack" >&2; exit 1; }
-  echo "ok: TUI toggle+confirm installs the selected pack"
+  [ -f "$smoke_tmp/tui-cfg/$tui_first_prefix.manifest" ] \
+    || { echo "FAIL: TUI space+enter did not install the selected (first) pack ($tui_first)" >&2; exit 1; }
+  echo "ok: TUI toggle+confirm installs the selected pack ($tui_first)"
   rc=0
   printf 'q' | script -qec "sh install.sh --source --dest \"$smoke_tmp/tui-abort\"" /dev/null >/dev/null 2>&1 || rc=$?
   [ "$rc" = "2" ] || { echo "FAIL: TUI q-abort should exit 2 (got $rc)" >&2; exit 1; }
-  [ ! -e "$smoke_tmp/tui-abort/agent-packs.open-driver.manifest" ] \
+  [ ! -e "$smoke_tmp/tui-abort/$tui_first_prefix.manifest" ] \
     || { echo "FAIL: TUI q-abort must not install anything" >&2; exit 1; }
   echo "ok: TUI q aborts with exit 2 and installs nothing"
 else
