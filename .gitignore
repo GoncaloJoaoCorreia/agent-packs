@@ -6,3 +6,6 @@ __pycache__/
 
 # driver-viz render-test harness deps (bun.lock IS committed; node_modules is not)
 packs/open-driver/scripts/driver-viz-render-test/node_modules/
+
+# mistral-usage plugin dev deps (package-lock.json IS committed; node_modules is not)
+packs/mistral-usage/plugins/opencode-mistral-usage/node_modules/

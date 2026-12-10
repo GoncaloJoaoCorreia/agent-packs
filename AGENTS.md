@@ -2,12 +2,16 @@
 
 Personal library of agent-harness extensions (**packs**): one self-contained pack per
 harness under `packs/<name>/`.
-Currently ships two packs: **open-driver** (`packs/open-driver/`) — the **driver**
-(`/driver`, a multi-phase feature-cycle orchestrator) and the **driver-viz** TUI plugin —
-and **vibe-skills** (`packs/vibe-skills/`) —
+Currently ships three packs: **open-driver** (`packs/open-driver/`) — the **driver**
+(`/driver`, a multi-phase feature-cycle orchestrator) and the **driver-viz** TUI plugin —,
+**vibe-skills** (`packs/vibe-skills/`) —
 a repository of Mistral Vibe skills (Agent Skills `SKILL.md`) installed into
 `${VIBE_HOME:-~/.vibe}/skills/` and publishable to the cloud Vibe registry
-(see `packs/vibe-skills/docs/local-and-cloud.md`).
+(see `packs/vibe-skills/docs/local-and-cloud.md`), and **mistral-usage**
+(`packs/mistral-usage/`) — the **opencode-mistral-usage** TUI plugin (Mistral VIBE usage
+sidebar) shipped as `plugins/` payload; the plugin dir doubles as an
+`opencode plugin add 'github:…/agent-packs#<ref>::path:packs/mistral-usage/plugins/opencode-mistral-usage'`
+target (keep it self-contained — `packs/mistral-usage/scripts/validate.sh` enforces it).
 There is no build or lint at the repo level; each pack may carry its own validation under
 `packs/<name>/scripts/` (the root `scripts/validate.sh` dispatcher runs all of them).
 Tests + validation run in CI on every PR (`.github/workflows/test.yml`).
@@ -29,6 +33,9 @@ packs/
     scripts/                    # repo-only dev tooling (validate.sh, validate-driver-viz.sh,
                                 #   driver-viz-render-test/, screenshot-driver-viz.py) — NOT shipped
     docs/  README.md  AGENTS.md # repo-only docs — NOT shipped
+  mistral-usage/                # same contract: pack.conf + install.sh + plugins/ payload
+                                #   (opencode-mistral-usage TUI plugin — the ::path: plugin-add
+                                #   target; repo-only scripts/ README.md AGENTS.md NOT shipped)
   vibe-skills/                  # same contract: pack.conf + install.sh + payload dirs (+ repo-only scripts/ docs/)
 scripts/
   install-lib.sh                # shared install mechanics, sourced by every packs/<name>/install.sh
