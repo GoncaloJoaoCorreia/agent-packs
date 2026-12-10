@@ -4,10 +4,11 @@ Personal library of agent-harness extensions (**packs**): one self-contained pac
 harness under `packs/<name>/`.
 Currently ships three packs: **open-driver** (`packs/open-driver/`) — the **driver**
 (`/driver`, a multi-phase feature-cycle orchestrator) and the **driver-viz** TUI plugin —,
-**vibe-skills** (`packs/vibe-skills/`) —
-a repository of Mistral Vibe skills (Agent Skills `SKILL.md`) installed into
-`${VIBE_HOME:-~/.vibe}/skills/` and publishable to the cloud Vibe registry
-(see `packs/vibe-skills/docs/local-and-cloud.md`), and **mistral-usage**
+**skills** (`packs/skills/`) —
+a repository of agent skills (Agent Skills `SKILL.md`) auto-installed as user-level
+skills into every detected harness home — Mistral Vibe (`${VIBE_HOME:-~/.vibe}/skills/`)
+and OpenCode (`${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills/`) — and publishable
+to the cloud Vibe registry (see `packs/skills/docs/local-and-cloud.md`), and **mistral-usage**
 (`packs/mistral-usage/`) — the **opencode-mistral-usage** TUI plugin (Mistral VIBE usage
 sidebar) shipped as `plugins/` payload; the plugin dir doubles as an
 `opencode plugin add 'github:…/agent-packs#<ref>::path:packs/mistral-usage/plugins/opencode-mistral-usage'`
@@ -36,7 +37,7 @@ packs/
   mistral-usage/                # same contract: pack.conf + install.sh + plugins/ payload
                                 #   (opencode-mistral-usage TUI plugin — the ::path: plugin-add
                                 #   target; repo-only scripts/ README.md AGENTS.md NOT shipped)
-  vibe-skills/                  # same contract: pack.conf + install.sh + payload dirs (+ repo-only scripts/ docs/)
+  skills/                       # same contract: pack.conf + install.sh + payload dirs (+ repo-only scripts/ docs/)
 scripts/
   install-lib.sh                # shared install mechanics, sourced by every packs/<name>/install.sh
                                 #   (vendored into each pack tarball at release time)

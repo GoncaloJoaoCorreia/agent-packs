@@ -31,6 +31,7 @@ top-level `shared/` dir).
 | `PACK_PREREQS` | no | space-separated tools that must execute (`tool --version`); hard-fail before anything is installed |
 | `PACK_LEGACY_MANIFEST` | no | old manifest filename in the dest — its stale files are cleaned once, then it is removed |
 | `PACK_LEGACY_CLEANUP` | no | extra legacy files in the dest removed after install |
+| `PACK_HARNESS_TARGETS` | no | harness auto-detection, one word per harness: `<probe-cmd[,probe-cmd...]>=<dest>`. A harness counts as installed when any probe is on `PATH` or `<dest>` exists. When the pack installs against `PACK_DEFAULT_DEST` (no `--dest`), its installer installs into every detected dest; an explicit `--dest` is always single-target; no harness detected → fall back to `PACK_DEFAULT_DEST` with a warning |
 
 **`packs/<name>/install.sh`** — the pack-owned installer. It owns the payload dirs
 (`PACK_PAYLOAD_DIRS="…"` — space-separated dirs copied from `packs/<name>/` to the dest
@@ -138,7 +139,7 @@ tag (falling back to an exact tag match, then a manifest scan for versions preda
    under `packs/<name>/`).
 3. Write `packs/<name>/scripts/release.sh` — a thin wrapper calling
    `ap_release_pack` from `scripts/release-lib.sh` (add pack-specific release steps,
-   e.g. vibe-skills' cloud publish, after the call).
+   e.g. skills' cloud publish, after the call).
 4. Add `packs/<name>/scripts/validate.sh` if the pack needs its own validation — the root
    `scripts/validate.sh` dispatcher runs every pack's validator automatically.
 5. `scripts/validate.sh` (root) checks every `pack.conf` for the required metadata keys

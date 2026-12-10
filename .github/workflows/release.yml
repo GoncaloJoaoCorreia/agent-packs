@@ -4,7 +4,7 @@ name: release
 #   1. validate the repo (./scripts/validate.sh)
 #   2. classify the push diff (scripts/release-detect.sh, baseline = previous main SHA,
 #      fallback latest v* tag): packs/<name>/** payload paths -> that pack; infra paths
-#      (install.sh, scripts/**, workflows, packs/README.md) -> all packs; docs-only ->
+#      (install.sh, scripts/**, workflows) -> all packs; docs-only ->
 #      exit 0, no release
 #   3. per changed pack run pack-owned packs/<name>/scripts/release.sh: per-pack version
 #      from conventional commits since the latest v* tag (feat->minor, fix->patch,
@@ -12,7 +12,7 @@ name: release
 #      PACK_PREV_VERSION (its version in the previous release manifest; unset = the pack's
 #      first release = v1.0.0), build packs/<name>.tar.gz (payload + pack.conf +
 #      install.sh + vendored install-lib.sh, repo-only stripped) + a meta fragment
-#      {version, description, asset, sha256}. vibe-skills' release.sh also publishes to
+#      {version, description, asset, sha256}. skills' release.sh also publishes to
 #      the cloud registry (MISTRAL_API_KEY unset -> warn + skip)
 #   4. assemble manifest.json + cumulative history.json (scripts/assemble-manifest.py,
 #      pack@version -> tag map for PACK@<pack version> pins); unchanged packs carry their

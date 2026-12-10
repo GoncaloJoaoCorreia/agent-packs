@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Publish the vibe-skills pack's skills to the Mistral registry (cloud Vibe).
+"""Publish the skills pack's skills to the Mistral registry (cloud Vibe).
 
-Single source of truth: packs/vibe-skills/skills/<name>/ (Agent Skills format).
+Single source of truth: packs/skills/skills/<name>/ (Agent Skills format).
 This script pushes each skill directory to the beta Skills API on api.mistral.ai
 (POST /v2/skills, POST /v2/skills/{id}/versions), so the same skills are available
 in cloud Vibe: share the skill with the workspace in Studio and click
@@ -17,8 +17,8 @@ local cache of name -> {id, version}. Requires MISTRAL_API_KEY (or --api-key).
 Dry-run by default; --apply writes. Stdlib only.
 
 Usage:
-  python3 packs/vibe-skills/scripts/publish-to-cloud.py            # plan only, no network
-  python3 packs/vibe-skills/scripts/publish-to-cloud.py --apply    # create/update
+  python3 packs/skills/scripts/publish-to-cloud.py            # plan only, no network
+  python3 packs/skills/scripts/publish-to-cloud.py --apply    # create/update
 """
 
 from __future__ import annotations
@@ -164,7 +164,7 @@ def main() -> int:
         if skill_id:
             res = api(args.server, args.api_key, "POST", f"/v2/skills/{skill_id}/versions",
                       {"definition": s["definition"], "aliases": [args.alias],
-                       "notes": "published from agent-packs packs/vibe-skills"})
+                       "notes": "published from agent-packs packs/skills"})
             version, dedup = res.get("version"), res.get("deduplicated", False)
             print(f"  {name}: registry {skill_id} v{version}" + (" (unchanged, deduplicated)" if dedup else " (new version)"))
             manifest[name] = {"id": skill_id, "version": version}
@@ -172,7 +172,7 @@ def main() -> int:
         else:
             res = api(args.server, args.api_key, "POST", "/v2/skills",
                       {"name": name, "definition": s["definition"], "sharingScope": args.sharing_scope,
-                       "aliases": [args.alias], "notes": "published from agent-packs packs/vibe-skills"})
+                       "aliases": [args.alias], "notes": "published from agent-packs packs/skills"})
             manifest[name] = {"id": res["id"], "version": res.get("version", 1)}
             print(f"  {name}: created registry skill {res['id']} v{res.get('version', 1)} (sharingScope={args.sharing_scope})")
             changed = True

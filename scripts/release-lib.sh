@@ -18,7 +18,7 @@
 # ap_classify_path <path> <pack> — how a changed path affects <pack>:
 #   pack  = the pack's shipped payload (packs/<pack>/** minus repo-only files)
 #   infra = shared installer/release paths -> bumps EVERY pack
-#   docs  = repo-only or root docs -> no release
+#   docs  = docs (root, pack-level, packs/README.md) -> no release
 #   other = another pack's paths
 ap_classify_path() {
   _ap_p=$1; _ap_pack=$2
@@ -30,7 +30,8 @@ ap_classify_path() {
         *) echo pack ;;
       esac
       ;;
-    install.sh|scripts|scripts/*|packs/README.md|.github|.github/*) echo infra ;;
+    install.sh|scripts|scripts/*|.github|.github/*) echo infra ;;
+    packs/README.md) echo docs ;;
     packs/*) echo other ;;
     *) echo docs ;;
   esac
