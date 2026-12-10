@@ -3,7 +3,7 @@
 
 Usage:
   assemble-manifest.py --out manifest.json --release vX.Y.Z --artifacts DIR \
-      --changed "open-driver vibe-skills" [--prev-manifest prev.json] \
+      --changed "open-driver skills" [--prev-manifest prev.json] \
       [--history-out history.json [--prev-history prev-history.json]]
 
 For every pack in --changed, reads DIR/<name>.meta.json ({version, description, asset,

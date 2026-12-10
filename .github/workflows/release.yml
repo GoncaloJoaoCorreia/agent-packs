@@ -12,7 +12,7 @@ name: release
 #      PACK_PREV_VERSION (its version in the previous release manifest; unset = the pack's
 #      first release = v1.0.0), build packs/<name>.tar.gz (payload + pack.conf +
 #      install.sh + vendored install-lib.sh, repo-only stripped) + a meta fragment
-#      {version, description, asset, sha256}. vibe-skills' release.sh also publishes to
+#      {version, description, asset, sha256}. skills' release.sh also publishes to
 #      the cloud registry (MISTRAL_API_KEY unset -> warn + skip)
 #   4. assemble manifest.json + cumulative history.json (scripts/assemble-manifest.py,
 #      pack@version -> tag map for PACK@<pack version> pins); unchanged packs carry their

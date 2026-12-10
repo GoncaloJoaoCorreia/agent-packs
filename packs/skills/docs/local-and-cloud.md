@@ -1,18 +1,35 @@
-# vibe-skills — one source of truth for Mistral Vibe skills, local + cloud
+# skills — one source of truth for agent skills: Vibe + OpenCode local, cloud Vibe
 
 Status: implemented (pack scaffold + publish script). Research basis:
 [mistralai/mistral-vibe](https://github.com/mistralai/mistral-vibe) (skill manager,
 config schema) and [docs.mistral.ai/vibe](https://docs.mistral.ai/vibe) (CLI skills,
 Studio skills, beta Skills API), read 2026-11-24.
 
-Goal: keep every Mistral Vibe skill in **this repo** (`packs/vibe-skills/skills/<name>/`,
-Agent Skills format — Vibe follows [agentskills.io](https://agentskills.io), so the
-files are portable), and make the same skills available in both:
+Goal: keep every agent skill in **this repo** (`packs/skills/skills/<name>/`,
+Agent Skills format — Vibe and OpenCode both follow [agentskills.io](https://agentskills.io),
+so the files are portable), and make the same skills available in:
 
-1. the **local Vibe CLI**, and
-2. **cloud Vibe** (Vibe Work at chat.mistral.ai, Vibe cloud sessions, Studio agents).
+1. the **local Vibe CLI**,
+2. **OpenCode**, and
+3. **cloud Vibe** (Vibe Work at chat.mistral.ai, Vibe cloud sessions, Studio agents).
 
-## How the local CLI discovers skills
+## How the installer picks targets (auto-detection)
+
+`pack.conf` declares `PACK_HARNESS_TARGETS` — one word per harness,
+`<probe-cmd[,probe-cmd...]>=<dest>`:
+
+```sh
+PACK_HARNESS_TARGETS="vibe,vibe-acp=${VIBE_HOME:-$HOME/.vibe} opencode=${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+```
+
+A harness counts as installed when any probe command is on `PATH` or its dest dir
+already exists. When the root installer runs the pack against its default dest (no
+`--dest`), `packs/skills/install.sh` installs `skills/` into **every detected harness
+dest**, each with its own `agent-packs.skills.manifest`/`.version`. An explicit
+`--dest DIR` is used as-is (single target). If no harness is detected, the installer
+warns and falls back to `PACK_DEFAULT_DEST` (`${VIBE_HOME:-$HOME/.vibe}`).
+
+## How the local Vibe CLI discovers skills
 
 From `vibe/core/skills/manager.py` + `docs.mistral.ai/vibe/code/cli/skills`, in
 resolution order:
@@ -30,20 +47,33 @@ lists and toggles them (toggling writes `disabled_skills`); `enabled_skills` /
 `disabled_skills` filter by exact name, glob, or `re:` regex. On a name collision,
 project skills win over user skills, and local files win over registry skills.
 
-**This pack installs into the user-level path**: `pack.conf` sets
-`PACK_DEFAULT_DEST=${VIBE_HOME:-$HOME/.vibe}` and `install.sh` declares
-`PACK_PAYLOAD_DIRS="skills"`, so `install.sh vibe-skills` copies
-`packs/vibe-skills/skills/` → `~/.vibe/skills/`
-(copy-based, per repo convention — never symlink; re-run the installer after
-pulling changes, then `/reload` in Vibe). Alternative without the installer:
-`skill_paths = ["/abs/path/to/agent-packs/packs/vibe-skills/skills"]` in
-`~/.vibe/config.toml`.
+**This pack installs into the user-level path**: for Vibe that is
+`${VIBE_HOME:-$HOME/.vibe}/skills/` (copy-based, per repo convention — never symlink;
+re-run the installer after pulling changes, then `/reload` in Vibe). Alternative
+without the installer: `skill_paths = ["/abs/path/to/agent-packs/packs/skills/skills"]`
+in `~/.vibe/config.toml`.
+
+## How OpenCode discovers skills
+
+OpenCode follows the same Agent Skills format, so the same `skills/<name>/SKILL.md`
+files work unchanged — OpenCode reads the `name` + `description` frontmatter and
+ignores Vibe-only keys (`user-invocable`, `compatibility`); every skill is exposed as
+`/<name>` unless `disable-model-invocation: true` is set.
+
+| Source | Location | Notes |
+|---|---|---|
+| user-level | `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/` | always loaded |
+| project-level | `./.opencode/skills/` or `./.agents/skills/` | per repo |
+
+**This pack installs into the user-level path** for OpenCode:
+`${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills/`. OpenCode reloads its config
+automatically, so the skills are usable as `/<name>` right after install — no restart.
 
 Skill format contract (enforced by `scripts/validate.sh`): a skill is a directory with
 `SKILL.md`; frontmatter `name` (`^[a-z0-9]+(-[a-z0-9]+)*$`, ≤64 chars) must equal the
 directory name; `description` is required, ≤1024 chars, and must state what the skill
-does and when to use it. `user-invocable: true` (default) exposes it as `/<name>`;
-`disable-model-invocation: true` makes it model-only. Extra files (`references/`,
+does and when to use it. `user-invocable: true` (default) exposes it as `/<name>` in
+Vibe; `disable-model-invocation: true` makes it model-only. Extra files (`references/`,
 `scripts/`, `assets/`) ship beside `SKILL.md`.
 
 ## How cloud Vibe gets skills
@@ -52,7 +82,7 @@ does and when to use it. `user-invocable: true` (default) exposes it as `/<name>
   `api.mistral.ai` (`docs.mistral.ai/api/endpoint/beta/skills`): `GET/POST /v2/skills`,
   `GET/PATCH/DELETE /v2/skills/{id}`, `GET/POST /v2/skills/{id}/versions`,
   `GET /v2/skills/{id}/versions/{version}`. A skill is versioned; payload is
-  `{name, definition: {description, body, assets: {path: {textContent | rawContent(base64), isExecutable}}},
+  `{name, definition: {description, body, assets: {path: {textContent | rawContent(base64), isExecutable}}}},
   sharingScope: private|workspace, aliases, notes}`; `POST .../versions` answers
   `{version, deduplicated}`. SDKs: `mistral.beta.skills.*`.
 - In the Studio UI, **Share** keeps a skill private or shares it with the workspace,
@@ -73,13 +103,13 @@ from a fresh checkout; `scripts/cloud-manifest.json` is only a local name → id
 
 It runs **automatically on releases of this pack** — the release workflow
 (`.github/workflows/release.yml`) calls this pack's `scripts/release.sh` whenever
-`packs/vibe-skills/**` payload changes, and that script runs
+`packs/skills/**` payload changes, and that script runs
 `publish-to-cloud.py --apply` (before the release tag is pushed). The workflow needs the
 `MISTRAL_API_KEY` repository secret — without it the publish is skipped with a warning.
 To publish by hand instead:
 
 ```sh
-MISTRAL_API_KEY=... python3 packs/vibe-skills/scripts/publish-to-cloud.py --apply
+MISTRAL_API_KEY=... python3 packs/skills/scripts/publish-to-cloud.py --apply
 ```
 
 Afterwards: in Studio, Share each skill with the workspace and click **Publish to Vibe**.
@@ -95,10 +125,11 @@ second editor.
 
 ## Recommended setup (single source of truth)
 
-1. **Edit skills only in this repo** (`packs/vibe-skills/skills/<name>/`), validated by
+1. **Edit skills only in this repo** (`packs/skills/skills/<name>/`), validated by
    `scripts/validate.sh` in CI on every PR.
-2. **Local**: `./install.sh vibe-skills` (or `skill_paths` pointing at the checkout),
-   then `/reload` in Vibe.
+2. **Local**: `./install.sh skills` — installs into every detected harness home
+   (Vibe and/or OpenCode; `--dest` for a single target), then `/reload` in Vibe.
+   OpenCode picks the skills up automatically.
 3. **Cloud**: every release of this pack runs `publish-to-cloud.py --apply` (or run it
    by hand) → workspace-shared registry skills → **Publish to Vibe** in
    Studio → available in Vibe Work and cloud sessions.
@@ -113,4 +144,4 @@ second editor.
 - "Publish to Vibe" is currently a Studio UI action; if an API field appears, wire it
   into `publish-to-cloud.py`.
 - Registry skills need a Mistral provider + API key on the machine; on machines without
-  one, only the local file copy is used.
+  one, only the local file copies (Vibe/OpenCode) are used.
