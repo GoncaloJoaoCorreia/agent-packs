@@ -1,31 +1,35 @@
 /** @jsxImportSource @opentui/solid */
 // opencode-mistral-usage — TUI-only OpenCode plugin.
 //
-// Adds a "MISTRAL" section to the sidebar (slot: sidebar.content, prepended above the
-// built-in content) showing a
-// graphical bar for the billing-period VIBE budget usage (/v1/billing/budget
-// vibe_budget) with a relative "x days to reset" hint.
+// Shows the billing-period VIBE budget usage (/v1/billing/budget vibe_budget) either as a
+// "MISTRAL" section in the sidebar (slot: sidebar.content, prepended above the built-in
+// content, with a graphical bar and a relative "x days to reset" hint) or as a numerical
+// "VIBE 42%" chip in the footer statusline (slots: prompt.footer.status +
+// home.footer.status) — or both. The display mode is persisted
+// (context.storage.store "display.mode"), seeded from the plugin option `display`
+// (cli.json options), and switchable at runtime via /mistral-usage-display.
 //
 // - Header row is a <text> element with onMouseDown (a <text> is a scene Renderable, so the
 //   handler attaches and hit-testing reaches it; handlers on <span> children are silently
 //   dropped by the @opentui/solid reconciler — never put onMouse* on a <span>). Clicking
 //   toggles collapse, persisted via context.storage.store so it survives restarts.
-// - Keyboard/palette fallback: "Mistral: refresh usage" and "Mistral: collapse/expand section"
-//   commands in a global keymap layer (palette + slash).
-// - Usage is polled every 60 s and refreshed immediately on load and on command.
+// - Keyboard/palette fallback: "Mistral: refresh usage", "Mistral: collapse/expand section"
+//   and "Mistral: choose usage display" commands in a global keymap layer (palette + slash).
+// - Usage is polled every 60 s and refreshed immediately on load and on command; both
+//   surfaces read the same snapshot signal, so one fetch feeds both.
 // - Graceful states: no key → clickable hint line plus a one-time setup dialog pointing
 //   at the two sign-in paths (Vibe's `vibe --setup`, whose key lives in the OS keyring
 //   under "ai.mistral.vibe" and is read read-only; or /connect → Mistral in OpenCode,
 //   read via credential.list()); /mistral-usage-connect reopens the dialog.
 //   401/403/network/parse → typed error lines; per-section errors render as small muted
 //   notes. The render path never throws — every host call is wrapped defensively so API
-//   drift cannot crash the sidebar.
+//   drift cannot crash the TUI.
 import { createSignal, Show } from "solid-js"
 import { Plugin } from "@opencode/plugin/tui"
 // @ts-ignore -- the host loader and node type stripping use the explicit .ts extension (TS5097 without allowImportingTsExtensions)
 import { fetchUsage, readKeyringMistralKey, resolveStoredKey, shouldShowSetup, type CredentialClient, type ExecFile, type UsageError, type UsageSnapshot } from "./lib/mistral.ts"
 // @ts-ignore -- see above
-import { barLevel, formatResetIn, renderBar, type BudgetDetailInfo } from "./lib/format.ts"
+import { barLevel, formatResetIn, formatStatusPct, parseDisplayMode, renderBar, type BudgetDetailInfo, type DisplayMode } from "./lib/format.ts"
 
 const POLL_MS = 60_000
 const BAR_WIDTH = 20 // fixed bar cells; the sidebar.content slot input exposes no width (Q4), so we try a defensive read and fall back to this
@@ -124,6 +128,27 @@ export default Plugin.define({
       const [c, setC] = createSignal(false)
       collapsed = () => c()
       toggleCollapsed = () => setC(!c())
+    }
+
+    // Persisted display mode: "sidebar" (default) | "statusline" | "both". Seeded from the
+    // plugin option `display` (cli.json plugin options) so a static config can pick it;
+    // the /mistral-usage-display dialog writes the same store. The only plugin option the
+    // TUI reads — keys are deliberately never taken from options/env (see refresh()).
+    const seedMode = parseDisplayMode(context.options?.display)
+    let displayMode: () => DisplayMode
+    let setDisplayMode: (mode: DisplayMode) => void
+    try {
+      const [store, update] = context.storage.store("display.mode", { initial: { value: seedMode } })
+      displayMode = () => parseDisplayMode(store.value)
+      setDisplayMode = (mode) => {
+        void update((draft: { value: DisplayMode }) => {
+          draft.value = mode
+        }).catch(() => {})
+      }
+    } catch {
+      const [m, setM] = createSignal<DisplayMode>(seedMode)
+      displayMode = () => m()
+      setDisplayMode = (mode) => setM(mode)
     }
 
     // Persisted "setup dialog already shown" flag — a dismissed dialog never nags again.
@@ -248,6 +273,9 @@ export default Plugin.define({
       // One reset line below the bar, from the VIBE budget's reset date.
       const resetText = () => formatResetIn(snap()?.budget?.vibeBudget?.resetAt)
       return (
+        // Statusline-only mode hides the sidebar section; the slot claim stays registered
+        // so switching modes via the dialog takes effect without re-registering.
+        <Show when={displayMode() !== "statusline"}>
         <box flexDirection="column" marginTop={1}>
           {/* Click target: onMouseDown on the <text> element itself — never on a <span>. */}
           <text onMouseDown={() => toggleCollapsed()}>
@@ -296,6 +324,26 @@ export default Plugin.define({
             </Show>
           </Show>
         </box>
+        </Show>
+      )
+    }
+
+    // Statusline chip: a single numerical "VIBE 42%" text in the footer status row,
+    // colored like the bar (ok < 80, warn < 95, error >= 95). Rendered only when the
+    // display mode includes the statusline; the slot inputs expose no width, so the
+    // chip is fixed-size text — no bar.
+    function StatusChip() {
+      const c = () => palette(((context as { theme?: unknown }).theme ?? {}) as ThemeLike)
+      const pct = () => snapshot()?.budget?.vibeBudget?.usagePercentage
+      const fg = () => {
+        const level = barLevel(pct())
+        return level === "error" ? c().error : level === "warn" ? c().warning : c().success
+      }
+      return (
+        <Show when={displayMode() !== "sidebar"}>
+          {/* palette() returns unknown (defensive theme dig) — the fallbacks are hex strings */}
+          <text fg={fg() as string}>{formatStatusPct(pct())}</text>
+        </Show>
       )
     }
 
@@ -314,6 +362,29 @@ export default Plugin.define({
       })
     } catch {
       unregisterSlot = undefined // slot API drift — commands/polling still work
+    }
+
+    // Statusline slots: the session prompt footer and the home footer status row.
+    // Additive (append) claims coexist with other plugins' contributions; guarded the
+    // same way — a host without these slots just leaves the sidebar mode in charge.
+    const renderStatusChip = () => {
+      try {
+        return <StatusChip />
+      } catch {
+        return <text>{"VIBE"}</text>
+      }
+    }
+    let unregisterStatusPrompt: (() => void) | undefined
+    let unregisterStatusHome: (() => void) | undefined
+    try {
+      unregisterStatusPrompt = context.ui.slot({ append: "prompt.footer.status", render: renderStatusChip })
+    } catch {
+      unregisterStatusPrompt = undefined
+    }
+    try {
+      unregisterStatusHome = context.ui.slot({ append: "home.footer.status", render: renderStatusChip })
+    } catch {
+      unregisterStatusHome = undefined
     }
 
     // Keyboard/palette fallback commands (mouse click is the primary collapse affordance).
@@ -350,8 +421,31 @@ export default Plugin.define({
               void showSetupDialog()
             },
           },
+          {
+            id: "mistral-usage.display",
+            title: "Mistral: choose usage display",
+            group: "Mistral",
+            palette: true,
+            slash: { name: "mistral-usage-display" },
+            run: async () => {
+              try {
+                const picked = await context.ui.dialog.select<DisplayMode>({
+                  title: "Mistral usage display",
+                  current: displayMode(),
+                  options: [
+                    { title: "Sidebar only", value: "sidebar" as DisplayMode, description: "Usage bar in the sidebar (default)" },
+                    { title: "Statusline only", value: "statusline" as DisplayMode, description: "VIBE 42% chip in the prompt/home footer" },
+                    { title: "Both", value: "both" as DisplayMode, description: "Sidebar section and statusline chip" },
+                  ],
+                })
+                if (picked !== undefined) setDisplayMode(picked) // Escape resolves undefined — keep the mode
+              } catch {
+                /* dialog API drift — the current mode stays */
+              }
+            },
+          },
         ],
-        bindings: ["mistral-usage.refresh", "mistral-usage.toggle", "mistral-usage.connect"],
+        bindings: ["mistral-usage.refresh", "mistral-usage.toggle", "mistral-usage.connect", "mistral-usage.display"],
       }))
     } catch {
       /* keymap API drift — the slot still renders */
@@ -374,6 +468,16 @@ export default Plugin.define({
     return () => {
       try {
         unregisterSlot?.()
+      } catch {
+        /* already gone */
+      }
+      try {
+        unregisterStatusPrompt?.()
+      } catch {
+        /* already gone */
+      }
+      try {
+        unregisterStatusHome?.()
       } catch {
         /* already gone */
       }

@@ -1,5 +1,5 @@
 /**
- * Pure formatting helpers for the Mistral usage sidebar section.
+ * Pure helpers for the Mistral usage UI (sidebar section + statusline chip).
  *
  * Everything here is side-effect free and unit-testable without a DOM.
  * Erasable TS syntax only (node >= 22.18 strips types — no build step).
@@ -128,4 +128,31 @@ export function formatResetIn(iso: string | null | undefined, now: Date = new Da
   if (hours < 24) return `${hours} ${hours === 1 ? "hour" : "hours"} to reset`
   const days = Math.floor(hours / 24)
   return `${days} ${days === 1 ? "day" : "days"} to reset`
+}
+
+// ---- display mode + statusline chip ------------------------------------------
+
+/** Where the usage is shown: sidebar section, footer statusline chip, or both. */
+export type DisplayMode = "sidebar" | "statusline" | "both"
+
+export const DISPLAY_MODES: readonly DisplayMode[] = ["sidebar", "statusline", "both"]
+
+export const DEFAULT_DISPLAY_MODE: DisplayMode = "sidebar"
+
+/**
+ * Coerce an unknown value (plugin option, persisted storage) into a valid
+ * DisplayMode. Anything unrecognized falls back to "sidebar" — the pre-existing
+ * behavior, so upgrades never change where the usage shows up.
+ */
+export function parseDisplayMode(value: unknown): DisplayMode {
+  return DISPLAY_MODES.includes(value as DisplayMode) ? (value as DisplayMode) : DEFAULT_DISPLAY_MODE
+}
+
+/**
+ * Statusline chip text: "VIBE 42%" for a known percentage, "VIBE —" otherwise.
+ * Numerical only — no bar, no reset countdown. The percentage is clamped to 0..100.
+ */
+export function formatStatusPct(pct: number | null | undefined): string {
+  if (pct === null || pct === undefined || !Number.isFinite(pct)) return "VIBE —"
+  return `VIBE ${clampPct(pct).toFixed(0)}%`
 }

@@ -2,10 +2,10 @@
 
 Ships the [**opencode-mistral-usage**](https://github.com/GoncaloJoaoCorreia/opencode-mistral-usage)
 plugin — an [OpenCode](https://opencode.ai) TUI plugin that shows your **Mistral VIBE budget
-usage** right in the sidebar:
+usage** in the sidebar, in the footer statusline, or both:
 
 ```
-▼ MISTRAL ◐
+▼ MISTRAL ◐                VIBE 27%   ← statusline chip (prompt/home footer)
   VIBE █████░░░░░░░░░░░ 27%
   11 days to reset
 ```
@@ -73,6 +73,26 @@ it with `/mistral-usage-connect` or by clicking the hint line).
 - **Bar**: `█`/`░` show the share of the current billing-period VIBE budget already used —
   green under 80 %, yellow under 95 %, red at 95 %+. Below the bar, one line shows the
   time until reset.
+- **Where the usage shows up** — switchable at runtime with **“Mistral: choose usage
+  display”** (`Ctrl+P`) or slash `/mistral-usage-display` (persisted across restarts):
+  - **Sidebar only** (default): the section above.
+  - **Statusline only**: a numerical `VIBE 42%` chip in the prompt footer (and the home
+    footer), colored like the bar — no bar, no reset line.
+  - **Both**: sidebar section + statusline chip.
+
+  If you installed via `opencode plugin add`, you can also pin the mode statically through
+  plugin options in `cli.json` (the dialog still overrides it later):
+
+  ```json
+  {
+    "$schema": "https://opencode.ai/v2/cli.json",
+    "plugins": [{ "package": "opencode-mistral-usage", "options": { "display": "statusline" } }]
+  }
+  ```
+
+  Valid values are `"sidebar"` (default), `"statusline"`, `"both"`; anything else is
+  ignored. This is the only plugin option the plugin reads — API keys are never taken from
+  options or env vars.
 
 ## Under the hood
 

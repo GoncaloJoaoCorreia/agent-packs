@@ -1,7 +1,7 @@
 // Unit tests for src/lib/format.ts — pure helpers, no fetch, no DOM.
 // Run: node --test test/   (node >= 22.18 strips types; erasable TS only)
 // @ts-ignore -- node type stripping requires the explicit .ts extension (TS5097 without allowImportingTsExtensions)
-import { barColor, barLevel, clampPct, formatCurrency, formatMoney, formatNumber, formatResetAt, formatResetIn, renderBar } from "../src/lib/format.ts"
+import { barColor, barLevel, clampPct, DEFAULT_DISPLAY_MODE, DISPLAY_MODES, formatCurrency, formatMoney, formatNumber, formatResetAt, formatResetIn, formatStatusPct, parseDisplayMode, renderBar } from "../src/lib/format.ts"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
@@ -116,4 +116,31 @@ test("formatResetIn: picks the appropriate unit and reads 'x <unit> to reset'", 
   assert.equal(formatResetIn(undefined, now), null)
   assert.equal(formatResetIn("", now), null)
   assert.equal(formatResetIn("not-a-date", now), null)
+})
+
+test("parseDisplayMode accepts exactly the three modes, defaults on anything else", () => {
+  assert.deepEqual([...DISPLAY_MODES], ["sidebar", "statusline", "both"])
+  assert.equal(DEFAULT_DISPLAY_MODE, "sidebar")
+  assert.equal(parseDisplayMode("sidebar"), "sidebar")
+  assert.equal(parseDisplayMode("statusline"), "statusline")
+  assert.equal(parseDisplayMode("both"), "both")
+  assert.equal(parseDisplayMode("dynamic"), "sidebar", "unknown string → default (no surprise change)")
+  assert.equal(parseDisplayMode(""), "sidebar")
+  assert.equal(parseDisplayMode(undefined), "sidebar")
+  assert.equal(parseDisplayMode(null), "sidebar")
+  assert.equal(parseDisplayMode(42), "sidebar")
+  assert.equal(parseDisplayMode({ value: "both" }), "sidebar", "objects are not modes")
+})
+
+test("formatStatusPct: 'VIBE 42%' for known pct, clamped, 'VIBE —' when unknown", () => {
+  assert.equal(formatStatusPct(42), "VIBE 42%")
+  assert.equal(formatStatusPct(0), "VIBE 0%")
+  assert.equal(formatStatusPct(100), "VIBE 100%")
+  assert.equal(formatStatusPct(42.4), "VIBE 42%", "rounded to whole percent")
+  assert.equal(formatStatusPct(250), "VIBE 100%", "clamped")
+  assert.equal(formatStatusPct(-5), "VIBE 0%", "clamped")
+  assert.equal(formatStatusPct(null), "VIBE —")
+  assert.equal(formatStatusPct(undefined), "VIBE —")
+  assert.equal(formatStatusPct(Number.NaN), "VIBE —")
+  assert.equal(formatStatusPct(Number.POSITIVE_INFINITY), "VIBE —")
 })

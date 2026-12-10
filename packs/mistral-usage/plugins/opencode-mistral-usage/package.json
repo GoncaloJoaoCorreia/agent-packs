@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "OpenCode TUI plugin: sidebar section showing Mistral plan usage and limits with a graphical bar and collapsible header. Ships in the agent-packs repo as packs/mistral-usage (auto-discovered when copied to <config>/plugins/opencode-mistral-usage/); this directory is also a valid 'opencode plugin add' target via the ::path: subdirectory selector",
+  "description": "OpenCode TUI plugin: shows Mistral VIBE budget usage as a sidebar section (graphical bar, collapsible) or a numerical footer statusline chip, switchable via /mistral-usage-display or the 'display' plugin option. Ships in the agent-packs repo as packs/mistral-usage (auto-discovered when copied to <config>/plugins/opencode-mistral-usage/); this directory is also a valid 'opencode plugin add' target via the ::path: subdirectory selector",
   "license": "Unlicense",
   "exports": {
     "./tui": "./src/tui.tsx"

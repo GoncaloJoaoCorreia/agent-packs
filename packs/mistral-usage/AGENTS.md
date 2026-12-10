@@ -16,9 +16,9 @@ plugins/opencode-mistral-usage/ # THE plugin payload — also the `opencode plug
   package-lock.json             #   committed (npm ci for the local typecheck)
   tsconfig.json                 #   typecheck config (noEmit)
   LICENSE                       #   Unlicense
-  src/tui.tsx                   #   sidebar section UI (slot claim, polling, collapse, commands)
+  src/tui.tsx                   #   sidebar + statusline UI (slot claims, polling, collapse, display mode, commands)
   src/lib/mistral.ts            #   typed Mistral API client — never throws, degrades to UsageError
-  src/lib/format.ts             #   pure helpers (renderBar, barLevel, formatResetIn, ...)
+  src/lib/format.ts             #   pure helpers (renderBar, barLevel, formatResetIn, formatStatusPct, parseDisplayMode, ...)
   test/*.test.ts + index.js     #   node:test, mocked fetch — never hit the live API
 scripts/release.sh              # pack-owned release builder (ap_release_pack wrapper)
 scripts/validate.sh             # layout + package contract + self-containment + node --test (+tsc)
@@ -79,13 +79,20 @@ Verify in this order: `npm run typecheck && npm test`. CI runs `node --test` via
   `@opencode/plugin/tui`.
 - Slots: `context.ui.slot({ prepend | append | before | after | replace: "sidebar.content", render })`
   — exactly one placement key; same-anchor claims coexist in **plugin enable order**. This
-  plugin uses `prepend` (top of sidebar); `append` puts it at the bottom.
+  plugin uses `prepend` (top of sidebar) plus `append` claims on `prompt.footer.status`
+  and `home.footer.status` (the session/home footer statusline rows); an additive claim on
+  a path the host drops degrades to the nearest surviving ancestor.
 - **Mouse handlers go on `<text>` elements (`onMouseDown`), never on `<span>`** — span
   handlers are silently dropped by the reconciler.
 - `context.client.credential.list()` resolves to `CredentialEntry[]` **directly** — do NOT
   read `.data` off the result.
 - The `sidebar.content` slot input exposes only `{ sessionID }` — no width → bars are a
-  fixed 20 cells.
+  fixed 20 cells. The `*.footer.status` slot inputs expose `{ sessionID?, mode,
+  showDetails }` — no width → the statusline chip is fixed-size text, no bar.
+- `context.ui.dialog.select<Value>({ title, current, options })` → `Promise<Value |
+  undefined>`; Escape resolves `undefined` (leave the stored value unchanged).
+- `context.options` holds the plugin's json options; this plugin reads exactly one key —
+  `display` ("sidebar" | "statusline" | "both") — to seed the persisted display mode.
 - Discovery-dir install (`<config>/plugins/<name>/`): OpenCode resolves `@opencode/plugin`,
   `@opentui/*` and `solid-js` at runtime — no `node_modules` needed. `plugin add` from git
   installs into the managed store instead. Don't run both paths at once (same plugin id
@@ -101,7 +108,8 @@ Verify in this order: `npm run typecheck && npm test`. CI runs `node --test` via
   key-type entry is the fallback) — for `/connect` users; (2) the **OS keyring** entry of
   a Vibe sign-in, service `ai.mistral.vibe` / account `MISTRAL_API_KEY` (`security
   find-generic-password -w` on macOS, `secret-tool lookup` on Linux — the secret never
-  appears in argv). **Env vars and plugin options are deliberately NOT read.** **Never log
+  appears in argv). **Env vars and plugin options are deliberately NOT read for the key**
+  (the only option read anywhere is `display`, which picks the UI surface). **Never log
   keys; the plugin never WRITES any credential anywhere.** If neither source has a key, the
   TUI shows a one-time setup dialog (`shouldShowSetup`); reopen via `/mistral-usage-connect`.
   Credential-store changes (`credential.updated` / `credential.switched`) trigger an
@@ -109,13 +117,22 @@ Verify in this order: `npm run typecheck && npm test`. CI runs `node --test` via
 
 ## UI conventions (deliberate — don't "fix" them)
 
-- One bar row (VIBE only): label padded to 5 cells; then bar + `42%`. No plan name, no
-  currency amounts.
-- One reset line below the bar: `formatResetIn()` → `x days to reset` from the VIBE
-  budget's `reset_at`.
-- Collapse state persisted via `context.storage.store`; poll every 60 s; palette/slash
-  commands `/mistral-usage` (refresh), `/mistral-toggle` (collapse fallback),
-  `/mistral-usage-connect` (setup help dialog).
+- Display mode `"sidebar" | "statusline" | "both"` (default `"sidebar"` — upgrades never
+  move the UI): persisted in `context.storage.store("display.mode")`, seeded from the
+  `display` plugin option, switchable via `/mistral-usage-display`
+  (`context.ui.dialog.select`). Both slot claims stay registered; the mode signal gates
+  the JSX (`<Show>`), so switching takes effect immediately. `sidebar` mode → statusline
+  renders nothing; `statusline` mode → sidebar section renders nothing.
+- Sidebar: one bar row (VIBE only): label padded to 5 cells; then bar + `42%`. No plan
+  name, no currency amounts. One reset line below the bar: `formatResetIn()` →
+  `x days to reset` from the VIBE budget's `reset_at`.
+- Statusline: one chip, `formatStatusPct()` → `VIBE 42%` (`VIBE —` when the pct is
+  unknown), fg colored by `barLevel` (ok < 80, warn < 95, error >= 95). Numerical only —
+  no bar, no reset countdown.
+- Collapse state persisted via `context.storage.store("sidebar.collapsed")`; poll every
+  60 s; palette/slash commands `/mistral-usage` (refresh), `/mistral-toggle` (collapse
+  fallback), `/mistral-usage-connect` (setup help dialog), `/mistral-usage-display`
+  (display-mode dialog).
 - The render path must never crash the host TUI — wrap host calls in try/catch.
 
 ## Repo hygiene
