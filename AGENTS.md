@@ -103,15 +103,17 @@ scripts/
 - Every push to `main` that touches `packs/**`, `install.sh`, `scripts/**` or
   `.github/workflows/**` cuts one release automatically (`.github/workflows/release.yml`;
   docs-only diffs release nothing). `workflow_dispatch` stays for manual re-runs with an
-  optional `version` input (`vX.Y.Z`); empty = auto patch-bump of the latest `v*` tag.
-  The repo tag `vX.Y.Z` is only a **release cursor** — per-pack versions live in the
-  release's `manifest.json`.
+  optional `version` input (`vX.Y.Z` / `vYYYY.MM.DD[.N]`); empty = auto CalVer tag for
+  today (`vYYYY.MM.DD` UTC, `.N` suffix on a same-day collision). The repo tag is only a
+  **release cursor** (CalVer) — per-pack versions (SemVer) live in the release's
+  `manifest.json`.
 - The pipeline: runs `./scripts/validate.sh` → `scripts/release-detect.sh` classifies the
   diff (baseline = previous `main` SHA, fallback latest `v*` tag; pack payload paths → that
   pack, infra paths → all packs) → per changed pack, `packs/<name>/scripts/release.sh`
   computes the pack version from conventional commits since the last tag (`feat`→minor,
-  `fix`→patch, `!`/`BREAKING CHANGE:`→major, highest wins, no-prefix→patch, seeded from
-  the latest `v*` tag) and builds `<name>.tar.gz` + a meta fragment →
+  `fix`→patch, `!`/`BREAKING CHANGE:`→major, highest wins, no-prefix→patch), seeded from
+  the pack's previous manifest version (`PACK_PREV_VERSION`; a pack's first release is
+  exactly v1.0.0) and builds `<name>.tar.gz` + a meta fragment →
   `scripts/assemble-manifest.py` merges them with carried-over unchanged packs (every
   release is self-contained) → tag + push → `gh release create` with `manifest.json` +
   all pack tarballs → self-test (checksums vs manifest, payload hygiene, non-interactive

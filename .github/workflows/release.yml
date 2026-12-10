@@ -8,14 +8,16 @@ name: release
 #      exit 0, no release
 #   3. per changed pack run pack-owned packs/<name>/scripts/release.sh: per-pack version
 #      from conventional commits since the latest v* tag (feat->minor, fix->patch,
-#      !/BREAKING CHANGE:->major, highest wins, no-prefix->patch; seeded from the latest
-#      v* tag), build packs/<name>.tar.gz (payload + pack.conf + install.sh + vendored
-#      install-lib.sh, repo-only stripped) + a meta fragment {version, description,
-#      asset, sha256}. vibe-skills' release.sh also publishes to the cloud registry
-#      (MISTRAL_API_KEY unset -> warn + skip)
+#      !/BREAKING CHANGE:->major, highest wins, no-prefix->patch), seeded from the pack's
+#      PACK_PREV_VERSION (its version in the previous release manifest; unset = the pack's
+#      first release = v1.0.0), build packs/<name>.tar.gz (payload + pack.conf +
+#      install.sh + vendored install-lib.sh, repo-only stripped) + a meta fragment
+#      {version, description, asset, sha256}. vibe-skills' release.sh also publishes to
+#      the cloud registry (MISTRAL_API_KEY unset -> warn + skip)
 #   4. assemble manifest.json (scripts/assemble-manifest.py); unchanged packs carry their
 #      entry + tarball over from the previous release, so every release is self-contained
-#   5. tag vX.Y.Z (auto patch-bump of the latest v* tag; aborts if the tag exists) + push
+#   5. tag a CalVer release cursor vYYYY.MM.DD (auto = today UTC, .N suffix on a same-day
+#      collision; workflow_dispatch may pin vX.Y.Z / vYYYY.MM.DD[.N]) + push
 #   6. gh release create <tag> manifest.json packs/*.tar.gz
 #   7. self-test: after the latest pointer settles, install each changed pack from the new
 #      release into mktemp dests via the installer's release mode, assert meta files +
@@ -32,7 +34,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version as vX.Y.Z (or X.Y.Z). Empty = auto-increment patch from the latest tag."
+        description: "Release tag as vX.Y.Z / vYYYY.MM.DD[.N] (v optional). Empty = auto CalVer tag for today (vYYYY.MM.DD, .N on same-day collision)."
         required: false
         type: string
 
@@ -97,6 +99,23 @@ jobs:
             echo "docs-only diff — no release"
           fi
 
+      - name: Fetch the previous release manifest
+        if: ${{ steps.detect.outputs.release == '1' }}
+        run: |
+          set -eu
+          mkdir -p artifacts
+          prev_tag=$(git tag -l 'v*' | sort -V | tail -n 1 || true)
+          if [ -z "$prev_tag" ]; then
+            echo "no previous v* tag — every changed pack is a first release (v1.0.0)"
+            exit 0
+          fi
+          base="https://github.com/${{ github.repository }}/releases/download/$prev_tag"
+          if ! curl -fsSL "$base/manifest.json" -o artifacts/manifest.prev.json; then
+            echo "previous release $prev_tag has no manifest.json (pre-manifest release) — changed packs are first releases"
+            exit 0
+          fi
+          echo "fetched previous release manifest from $prev_tag"
+
       - name: Build changed pack artifacts
         if: ${{ steps.detect.outputs.release == '1' }}
         env:
@@ -105,7 +124,12 @@ jobs:
           set -eu
           mkdir -p artifacts
           for p in ${{ steps.detect.outputs.packs }}; do
-            REPO_ROOT="$PWD" OUT_DIR="$PWD/artifacts" MISTRAL_API_KEY="${MISTRAL_API_KEY:-}" \
+            prev_version=""
+            if [ -f artifacts/manifest.prev.json ]; then
+              prev_version=$(python3 -c 'import json,sys; print(json.load(open("artifacts/manifest.prev.json"))["packs"].get(sys.argv[1], {}).get("version", ""))' "$p")
+            fi
+            echo "pack $p: PACK_PREV_VERSION=${prev_version:-<unset — first release>}"
+            PACK_PREV_VERSION="$prev_version" REPO_ROOT="$PWD" OUT_DIR="$PWD/artifacts" MISTRAL_API_KEY="${MISTRAL_API_KEY:-}" \
               sh "packs/$p/scripts/release.sh"
           done
           ls -la artifacts artifacts/packs
@@ -114,16 +138,11 @@ jobs:
         if: ${{ steps.detect.outputs.release == '1' }}
         run: |
           set -eu
+          if [ ! -f artifacts/manifest.prev.json ]; then
+            echo "no previous manifest — manifest lists only the changed packs"
+            exit 0
+          fi
           prev_tag=$(git tag -l 'v*' | sort -V | tail -n 1 || true)
-          if [ -z "$prev_tag" ]; then
-            echo "no previous v* tag — manifest lists only the changed packs"
-            exit 0
-          fi
-          base="https://github.com/${{ github.repository }}/releases/download/$prev_tag"
-          if ! curl -fsSL "$base/manifest.json" -o artifacts/manifest.prev.json; then
-            echo "previous release $prev_tag has no manifest.json (pre-manifest release) — manifest lists only the changed packs"
-            exit 0
-          fi
           PREV_TAG="$prev_tag" python3 - artifacts/manifest.prev.json artifacts "${{ steps.detect.outputs.packs }}" <<'PY'
           import json, os, sys, urllib.request
           prev_path, out_dir, changed = sys.argv[1], sys.argv[2], sys.argv[3].split()
@@ -157,40 +176,31 @@ jobs:
           git fetch --tags --force
           latest=$(git tag -l 'v*' | sort -V | tail -n 1 || true)
 
-          normalize() { # any vX.Y / vX.Y.Z / X.Y.Z -> vX.Y.Z
-            local v="${1#v}"
-            case "$v" in
-              [0-9]*.[0-9]*.[0-9]*) printf 'v%s\n' "$v" ;;
-              [0-9]*.[0-9]*)       printf 'v%s.0\n' "$v" ;;
-              *) return 1 ;;
-            esac
-          }
-
           if [ -n "$VERSION_INPUT" ]; then
-            if ! printf '%s' "$VERSION_INPUT" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+$'; then
-              echo "invalid version '$VERSION_INPUT': must be vX.Y.Z or X.Y.Z" >&2
+            # manual pin: legacy vX.Y.Z or CalVer vYYYY.MM.DD[.N] (v optional)
+            case "$VERSION_INPUT" in v*) new="$VERSION_INPUT" ;; *) new="v$VERSION_INPUT" ;; esac
+            if ! printf '%s' "$new" | grep -Eq '^v[0-9]+(\.[0-9]+){2,3}$'; then
+              echo "invalid version '$VERSION_INPUT': must be vX.Y.Z or vYYYY.MM.DD[.N]" >&2
               exit 1
             fi
-            new=$(normalize "$VERSION_INPUT")
             if git rev-parse -q --verify "refs/tags/$new" >/dev/null 2>&1; then
               echo "tag $new already exists" >&2
               exit 1
             fi
             if [ -n "$latest" ]; then
-              latest_n=$(normalize "$latest")
-              if [ "$new" = "$latest_n" ] || [ "$new" = "$(printf '%s\n%s\n' "$latest_n" "$new" | sort -V | head -n 1)" ]; then
-                echo "$new is not greater than the latest tag $latest_n" >&2
+              if [ "$new" = "$latest" ] || [ "$new" = "$(printf '%s\n%s\n' "$latest" "$new" | sort -V | head -n 1)" ]; then
+                echo "$new is not greater than the latest tag $latest (sort -V)" >&2
                 exit 1
               fi
             fi
           else
-            if [ -n "$latest" ]; then
-              latest_n=$(normalize "$latest")
-              set -- $(printf '%s' "${latest_n#v}" | tr '.' ' ')
-              new="v$1.$2.$(( $3 + 1 ))"
-            else
-              new="v0.1.0"
-            fi
+            # auto CalVer cursor: vYYYY.MM.DD (UTC), .N suffix when today's tag exists
+            day="v$(date -u +%Y.%-m.%-d)"
+            new="$day"; n=1
+            while git rev-parse -q --verify "refs/tags/$new" >/dev/null 2>&1; do
+              n=$(( n + 1 ))
+              new="$day.$n"
+            done
           fi
 
           echo "latest=${latest:-none}" >> "$GITHUB_OUTPUT"

@@ -72,7 +72,7 @@ from its own `pack.conf`. Optional hooks it defines:
 
 ## Release payload
 
-Each GitHub release (tag `vX.Y.Z`, cut automatically on pushes to `main` that touch
+Each GitHub release (tag `vYYYY.MM.DD[.N]` — a CalVer release cursor, cut automatically on pushes to `main` that touch
 `packs/**`, `install.sh`, `scripts/**` or `.github/workflows/**`; docs-only diffs release
 nothing) carries:
 
@@ -81,7 +81,7 @@ nothing) carries:
   ```json
   {
     "schema": 1,
-    "release": "vX.Y.Z",
+    "release": "v2026.12.10",
     "packs": {
       "<name>": {
         "asset": "<name>.tar.gz",
@@ -95,8 +95,9 @@ nothing) carries:
 
   Per-pack versions are computed from conventional commits since the last release tag
   (`feat`→minor, `fix`→patch, `!`/`BREAKING CHANGE:`→major, highest wins;
-  path-changed without prefix → patch), seeded from the latest `v*` tag. The repo tag
-  `vX.Y.Z` is only a release cursor. The installer parses this fixed layout with awk
+  path-changed without prefix → patch), seeded from the pack's own previous manifest
+  version (a pack's first release is exactly v1.0.0). The repo tag is a CalVer cursor
+  (`vYYYY.MM.DD[.N]`) and never seeds pack versions. The installer parses this fixed layout with awk
   (indent=2, sorted keys, `ensure_ascii=False`) — keep `assemble-manifest.py` output in
   exactly this shape.
 - `<name>.tar.gz` per pack — top-level `<name>/` with the payload + `pack.conf` +
