@@ -106,15 +106,29 @@ nothing) carries:
   `__pycache__/` stripped). Unchanged packs are carried over from the previous release,
   so every release is self-contained.
 
+- `history.json` — cumulative pack-version index (also assembled by
+  `scripts/assemble-manifest.py`, carried over from the previous release and extended with
+  each changed pack's new entry; starts fresh when there is no previous history):
+
+  ```json
+  {
+    "schema": 1,
+    "packs": {
+      "<name>": { "<pack version, e.g. v2.3.0>": "<release tag that introduced it>" }
+    }
+  }
+  ```
+
 The release pipeline (`.github/workflows/release.yml`) detects changed packs
 (`scripts/release-detect.sh`), runs each changed pack's own `packs/<name>/scripts/release.sh`
-to compute its version and build its tarball, assembles `manifest.json`
+to compute its version and build its tarball, assembles `manifest.json` + `history.json`
 (`scripts/assemble-manifest.py`), then tags and publishes. The installer's release mode
-fetches `releases/latest/download/manifest.json` (0 API calls), downloads the selected
-packs' tarballs, verifies each sha256 against the manifest entry, extracts, and dispatches
-to the vendored `install.sh`. `PACK@<version>` pins an older release tag (direct per-tag
-API lookup first — the list endpoint lags just-published releases — then the paginated
-releases-API list; plus direct manifest downloads).
+fetches `releases/latest/download/manifest.json` (and `history.json`) — 0 API calls —
+downloads the selected packs' tarballs, verifies each sha256 against the manifest entry,
+extracts, and dispatches to the vendored `install.sh`. `PACK@<version>` pins a PACK VERSION
+(the semver shown by `--list` and the picker): resolved via `history.json` to its release
+tag (falling back to an exact tag match, then a manifest scan for versions predating
+`history.json`). Release tags are internal CalVer cursors and are never user-facing.
 
 ## Adding a pack
 

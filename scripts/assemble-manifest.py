@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Assemble manifest.json for a manifest release (G-113 M2).
+"""Assemble manifest.json (+ optional cumulative history.json) for a manifest release.
 
 Usage:
   assemble-manifest.py --out manifest.json --release vX.Y.Z --artifacts DIR \
-      --changed "open-driver vibe-skills" [--prev-manifest prev.json]
+      --changed "open-driver vibe-skills" [--prev-manifest prev.json] \
+      [--history-out history.json [--prev-history prev-history.json]]
 
 For every pack in --changed, reads DIR/<name>.meta.json ({version, description, asset,
 sha256}) written by packs/<name>/scripts/release.sh. For every other pack discovered under
@@ -14,6 +15,12 @@ release is self-contained). Without --prev-manifest, only the changed packs are 
 Output schema:
   {"schema": 1, "release": "<tag>", "packs": {"<name>": {"asset", "description", "sha256",
    "version"}}}
+
+With --history-out, also writes a cumulative history.json mapping pack versions to the
+release tag that introduced them:
+  {"schema": 1, "packs": {"<name>": {"<version>": "<tag>"}}}
+Loaded from --prev-history when present; a missing previous history starts fresh (only the
+changed packs' new entries). Entries are never removed, so retired packs keep resolving.
 """
 import argparse
 import json
@@ -28,6 +35,8 @@ def main() -> int:
     ap.add_argument("--artifacts", required=True, help="dir with <pack>.meta.json + packs/<pack>.tar.gz")
     ap.add_argument("--changed", default="", help="space-separated changed pack names")
     ap.add_argument("--prev-manifest", default=None)
+    ap.add_argument("--history-out", default=None, help="also write cumulative history.json here")
+    ap.add_argument("--prev-history", default=None, help="previous release's history.json (absent = fresh start)")
     ap.add_argument("--repo-root", default=".")
     args = ap.parse_args()
 
@@ -78,6 +87,24 @@ def main() -> int:
         json.dump(manifest, f, indent=2, sort_keys=True, ensure_ascii=False)
         f.write("\n")
     print(f"manifest: release {args.release}, packs: {', '.join(sorted(packs)) or '(none)'}")
+
+    if args.history_out:
+        history = {"schema": 1, "packs": {}}
+        prev_hist_present = bool(args.prev_history and os.path.isfile(args.prev_history))
+        if prev_hist_present:
+            with open(args.prev_history, encoding="utf-8") as f:
+                history = json.load(f)
+            history.setdefault("schema", 1)
+            history.setdefault("packs", {})
+        hp = history["packs"]
+        for name in changed:
+            # setdefault: a version maps to the tag of the release that introduced it
+            hp.setdefault(name, {}).setdefault(packs[name]["version"], args.release)
+        with open(args.history_out, "w", encoding="utf-8") as f:
+            json.dump(history, f, indent=2, sort_keys=True, ensure_ascii=False)
+            f.write("\n")
+        n = sum(len(v) for v in hp.values())
+        print(f"history: {args.history_out}, {n} pack-version entries (fresh start: {not prev_hist_present})")
     return 0
 
 

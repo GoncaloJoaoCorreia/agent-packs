@@ -11,13 +11,15 @@
 #           release's manifest.json from releases/latest/download/ (0 API calls), then per
 #           selected pack downloads its <name>.tar.gz from the release, verifies the
 #           sha256 against the manifest entry, extracts, and dispatches to the pack's
-#           vendored install.sh. PACK@<version> pins a release tag (direct per-tag API
-#           lookup first, then the paginated list-releases API + direct manifest
-#           downloads).
+#           vendored install.sh. PACK@<version> pins a PACK VERSION (semver, the version
+#           shown by --list and the picker) — resolved via the latest release's
+#           history.json (pack@version -> release tag, 0 API calls), falling back to an
+#           exact release-tag match and a manifest scan. Release tags are internal CalVer
+#           cursors and are never shown to users.
 #
 # Usage: install.sh [PACK[@VERSION] ...] [--source|--release] [--dest DIR] [--no-plugin] [--list] [-h|--help]
 #
-#   PACK ...    packs to install, by name, optionally pinned as PACK@<version> (release
+#   PACK ...    packs to install, by name, optionally pinned as PACK@<pack version> (release
 #               mode only), or "all". Given on the command line, never prompts.
 #               With no PACK args and a TTY, an interactive picker TUI opens (reads
 #               /dev/tty, so it works with `curl ... | sh`; modern terminal: UTF-8,
@@ -82,7 +84,8 @@ Usage: install.sh [PACK[@VERSION] ...] [--source|--release] [--dest DIR] [--no-p
   --no-plugin skip each pack's plugins/ payload dir
 
 Release payload: manifest.json + <name>.tar.gz per pack from releases/latest/download/
-(or releases/download/<tag>/ for PACK@<version>).
+(or releases/download/<tag>/ for a resolved PACK@<pack version> pin — the tag comes from
+history.json and stays internal).
 EOF
 }
 
@@ -184,6 +187,47 @@ mf_get() {
     }' "$1"
 }
 
+# hist_get <history.json> <pack> <version> — print the release tag mapped to pack@version
+# ("" when absent). Same fixed layout as manifest.json: {"schema": 1, "packs": {<name>:
+# {<version>: <tag>}}} written with indent=2, sort_keys=True.
+hist_get() {
+  awk -v want="$2" -v ver="$3" '
+    /"packs": *\{/ { inp=1; next }
+    inp && /^  \}/ { inp=0; next }
+    inp && match($0, /^    "[^"]+": *\{/) {
+      cur = substr($0, RSTART, RLENGTH); sub(/^    "/, "", cur); sub(/": *\{$/, "", cur)
+      next
+    }
+    inp && cur == want && match($0, /^      "[^"]+": *"[^"]*"/) {
+      line = $0
+      match(line, /"[^"]+"/)
+      key = substr(line, RSTART + 1, RLENGTH - 2)
+      if (key != ver) next
+      rest = substr(line, RSTART + RLENGTH)
+      sub(/^ *: */, "", rest); sub(/^"/, "", rest); sub(/",? *$/, "", rest)
+      print rest
+      exit
+    }' "$1"
+  return 0
+}
+
+# hist_versions <history.json> <pack> — print the pack's versions, one per line
+hist_versions() {
+  awk -v want="$2" '
+    /"packs": *\{/ { inp=1; next }
+    inp && /^  \}/ { inp=0; next }
+    inp && match($0, /^    "[^"]+": *\{/) {
+      cur = substr($0, RSTART, RLENGTH); sub(/^    "/, "", cur); sub(/": *\{$/, "", cur)
+      next
+    }
+    inp && cur == want && match($0, /^      "[^"]+": *"[^"]*"/) {
+      line = $0
+      match(line, /"[^"]+"/)
+      print substr(line, RSTART + 1, RLENGTH - 2)
+    }' "$1"
+  return 0
+}
+
 # api_list_releases <page> — raw JSON array of releases (paginated list-releases API call)
 api_list_releases() {
   url="$API_BASE/releases?per_page=100&page=$1"
@@ -223,15 +267,55 @@ resolve_tag() {
   return 1
 }
 
+# resolve_pin <name> <version> — print the release tag that carries pack <name> at pack
+# version <version> (v optional). Chain: the latest release's history.json (0 API calls,
+# pack@version -> tag) -> exact release-tag match (internal CalVer cursor) -> scan release
+# manifests newest-first (covers versions predating history.json). Users pin pack versions;
+# release tags never surface in the UI.
+resolve_pin() {
+  _rp_name=$1; _rp_ver=$2
+  case "$_rp_ver" in v*) _rp_v=$_rp_ver ;; *) _rp_v="v$_rp_ver" ;; esac
+  if [ -n "${HIST_JSON:-}" ] && [ -f "$HIST_JSON" ]; then
+    _rp_t=$(hist_get "$HIST_JSON" "$_rp_name" "$_rp_v")
+    if [ -n "$_rp_t" ]; then
+      echo "$_rp_t"
+      return 0
+    fi
+  fi
+  if _rp_t=$(resolve_tag "$_rp_ver"); then
+    echo "$_rp_t"
+    return 0
+  fi
+  # scan manifests newest-first; pack versions are monotonic per pack
+  _rp_tags=$(list_release_tags) || return 1
+  # shellcheck disable=SC2086  # $_rp_tags is an intentional word list
+  for _rp_tag in $_rp_tags; do
+    _rp_mf="$TMP/manifest.scan.$_rp_tag.json"
+    curl -fsSL "$RELEASE_BASE/download/$_rp_tag/manifest.json" -o "$_rp_mf" 2>/dev/null || continue
+    if [ "$(mf_get "$_rp_mf" "$_rp_name" version)" = "$_rp_v" ]; then
+      echo "$_rp_tag"
+      return 0
+    fi
+  done
+  return 1
+}
+
 if [ "$MODE" = "release" ]; then
   TMP=$(mktemp -d)
   # Public repo: the plain download URLs work unauthenticated — no gh/token needed.
   # The latest release's manifest.json drives everything (0 API calls for the latest flow).
+  # history.json (same surface) maps pack versions -> release tags for PACK@<version> pins.
   LATEST_MANIFEST="$TMP/manifest.latest.json"
   if ! curl -fsSL "$RELEASE_BASE/latest/download/manifest.json" -o "$LATEST_MANIFEST" 2>/dev/null; then
     echo "install.sh: the latest release has no manifest.json (pre-manifest release, or a network problem)" >&2
     echo "  use PACK@<version> from a manifest release, or --source from a checkout — see https://github.com/$REPO/releases" >&2
     exit 1
+  fi
+  # history.json (same download surface, 0 API calls) maps pack versions -> release tags;
+  # absent on pre-history releases — pins then fall back to tag match + manifest scan
+  HIST_JSON=""
+  if curl -fsSL "$RELEASE_BASE/latest/download/history.json" -o "$TMP/history.json" 2>/dev/null; then
+    HIST_JSON="$TMP/history.json"
   fi
   XROOT="$TMP/x"   # extracted per-pack tarballs land here as $XROOT/<name>/
   mkdir -p "$XROOT" "$TMP/dl" "$TMP/sel"
@@ -424,30 +508,36 @@ sel_toggle() {
   fi
 }
 
-# ver_label <name> — display label for the pack's pending version
+# ver_label <name> — display label for the pack's pending version. Users only ever see the
+# pack's semantic version; the internal CalVer release tag is never displayed.
 ver_label() {
-  if [ "$MODE" != "release" ] || [ -z "$TAGS" ]; then
+  if [ "$MODE" != "release" ]; then
     printf ''
     return
   fi
-  _vl_tag=$(pver_of "$1")
-  if [ -z "$_vl_tag" ]; then
+  _vl=$(pver_of "$1")
+  if [ -z "$_vl" ]; then
     printf '@latest'
     return
   fi
-  # direct manifest download for the browsed tag (cached); not rate-limited
-  _vl_mf="$TMP/manifest.$_vl_tag.json"
+  if [ -n "${HIST_JSON:-}" ]; then
+    printf '@%s' "$_vl"   # pending item is a pack version (history mode)
+    return
+  fi
+  # no history.json (pre-history latest release): the pending item is a tag — resolve and
+  # show the pack version from that tag's manifest instead
+  _vl_mf="$TMP/manifest.$_vl.json"
   if [ ! -f "$_vl_mf" ]; then
-    curl -fsSL "$RELEASE_BASE/download/$_vl_tag/manifest.json" -o "$_vl_mf" 2>/dev/null || {
-      printf '@%s (no manifest)' "$_vl_tag"
+    curl -fsSL "$RELEASE_BASE/download/$_vl/manifest.json" -o "$_vl_mf" 2>/dev/null || {
+      printf '@%s' "$_vl"
       return
     }
   fi
   _vl_v=$(mf_get "$_vl_mf" "$1" version)
   if [ -n "$_vl_v" ]; then
-    printf '@%s (%s)' "$_vl_tag" "$_vl_v"
+    printf '@%s' "$_vl_v"
   else
-    printf '@%s (no %s)' "$_vl_tag" "$1"
+    printf '@%s' "$_vl"
   fi
 }
 
@@ -553,7 +643,10 @@ read_key() {
 
 # tui_picker — pure-sh picker TUI over /dev/tty (zero external deps; modern-terminal
 # ANSI: UTF-8 glyphs, 256 colors, alternate screen + hidden cursor while active).
-# Sets PACKS to the confirmed "name[@tag] ..." selection and returns 0.
+# Sets PACKS to the confirmed "name[@version] ..." selection and returns 0. In release mode
+# left/right cycles the pack's distinct versions from history.json (newest first); without
+# history.json (pre-history latest release) it falls back to cycling release tags, but the
+# label still shows only the pack version.
 tui_picker() {
   TUI_OLD=$(stty -g < /dev/tty 2>/dev/null) || return 1
   if ! stty raw -echo < /dev/tty 2>/dev/null; then
@@ -563,7 +656,7 @@ tui_picker() {
   fi
   printf '\033[?1049h\033[?25l' > /dev/tty 2>/dev/null || true
   if [ "$MODE" = "release" ]; then
-    TAGS=$(list_release_tags) || TAGS=""
+    TAGS=$(list_release_tags) || TAGS=""   # tag fallback when the latest release has no history.json
   else
     TAGS=""
   fi
@@ -594,8 +687,8 @@ tui_picker() {
         PACKS=""
         # shellcheck disable=SC2086  # $SEL is an intentional word list
         for p in $SEL; do
-          _tp_tag=$(pver_of "$p")
-          if [ -n "$_tp_tag" ]; then PACKS="$PACKS $p@$_tp_tag"; else PACKS="$PACKS $p"; fi
+          _tp_item=$(pver_of "$p")
+          if [ -n "$_tp_item" ]; then PACKS="$PACKS $p@$_tp_item"; else PACKS="$PACKS $p"; fi
         done
         tui_leave
         return 0
@@ -615,27 +708,35 @@ tui_picker() {
           5b44|4f44) _tc=-1 ;;                                                                  # left
           *) _tc=0 ;;
         esac
-        if [ "${_tc:-0}" != "0" ] && [ -n "$TAGS" ]; then
-          # shellcheck disable=SC2086  # $ALL_PACKS/$TAGS are intentional word lists
+        if [ "${_tc:-0}" != "0" ]; then
+          # shellcheck disable=SC2086  # $ALL_PACKS is an intentional word list
           p=$(printf '%s\n' $ALL_PACKS | awk -v n="$CURSOR" 'NR==n')
-          # shellcheck disable=SC2086
-          tags_nl=$(printf '%s\n' $TAGS)
-          _tc_tag=$(pver_of "$p")
-          _tc_n=$(printf '%s\n' "$tags_nl" | wc -l | tr -d ' ')
-          _tc_i=0
-          if [ -n "$_tc_tag" ]; then
-            _tc_i=$(printf '%s\n' "$tags_nl" | grep -nFx "$_tc_tag" | cut -d: -f1)
-            [ -z "$_tc_i" ] && _tc_i=0
-          fi
-          _tc_i=$(( _tc_i + _tc ))
-          if [ "$_tc_i" -lt 0 ]; then _tc_i=$(( _tc_n - 1 )); fi
-          if [ "$_tc_i" -ge "$_tc_n" ]; then _tc_i=0; fi
-          if [ "$_tc_i" = "0" ]; then
-            set_pver "$p" ""
+          if [ -n "${HIST_JSON:-}" ]; then
+            # cycle the pack's distinct versions (newest first) — an unchanged pack's
+            # version appears once, not once per release tag
+            items_nl=$(hist_versions "$HIST_JSON" "$p" | LC_ALL=C sort -rV)
           else
-            set_pver "$p" "$(printf '%s\n' "$tags_nl" | awk -v n="$((_tc_i + 1))" 'NR==n')"
+            # shellcheck disable=SC2086  # $TAGS is an intentional word list
+            items_nl=$(printf '%s\n' $TAGS)
           fi
-          TUI_ERR=""
+          if [ -n "$items_nl" ]; then
+            _tc_item=$(pver_of "$p")
+            _tc_n=$(printf '%s\n' "$items_nl" | wc -l | tr -d ' ')
+            _tc_i=0
+            if [ -n "$_tc_item" ]; then
+              _tc_i=$(printf '%s\n' "$items_nl" | grep -nFx "$_tc_item" | cut -d: -f1)
+              [ -z "$_tc_i" ] && _tc_i=0
+            fi
+            _tc_i=$(( _tc_i + _tc ))
+            if [ "$_tc_i" -lt 0 ]; then _tc_i=$(( _tc_n - 1 )); fi
+            if [ "$_tc_i" -ge "$_tc_n" ]; then _tc_i=0; fi
+            if [ "$_tc_i" = "0" ]; then
+              set_pver "$p" ""
+            else
+              set_pver "$p" "$(printf '%s\n' "$items_nl" | awk -v n="$((_tc_i + 1))" 'NR==n')"
+            fi
+            TUI_ERR=""
+          fi
         fi
         ;;
     esac
@@ -697,8 +798,8 @@ if [ "$MODE" = "release" ]; then
     case "$tok" in *@*) name=${tok%@*}; ver=${tok#*@} ;; esac
     mf="$LATEST_MANIFEST"; tag=""
     if [ -n "$ver" ] && [ "$ver" != "latest" ]; then
-      if ! tag=$(resolve_tag "$ver"); then
-        echo "install.sh: no release found for version '$ver' (pack '$tok')" >&2
+      if ! tag=$(resolve_pin "$name" "$ver"); then
+        echo "install.sh: no release found with $name version '$ver' (run with --list for the latest; older versions pin by pack version)" >&2
         exit 2
       fi
       mf="$TMP/manifest.$tag.json"
