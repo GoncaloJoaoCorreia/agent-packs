@@ -10,9 +10,10 @@
 #   ap_bump_of_message <msg>           -> major | minor | patch | none   (conventional commit)
 #   ap_highest_bump <a> <b>            -> the higher of two bumps
 #   ap_semver_bump <vX.Y.Z> <bump>     -> bumped version
-#   ap_pack_bump <pack> <range>        -> highest bump among commits in <range> touching <pack>
-#   ap_latest_tag <repo-root>          -> latest v* tag (or empty)
+#   ap_pack_bump <pack> <range> <repo> -> highest bump among commits in <range> touching <pack>
+#   ap_latest_tag <repo-root>          -> latest v* tag (or empty; sort -V, CalVer-safe)
 #   ap_release_pack <pack> <repo> <out>-> build packs/<pack>.tar.gz + <pack>.meta.json in <out>
+#      (pack version seeded from env PACK_PREV_VERSION; unset = first release = v1.0.0)
 
 # ap_classify_path <path> <pack> — how a changed path affects <pack>:
 #   pack  = the pack's shipped payload (packs/<pack>/** minus repo-only files)
@@ -77,17 +78,17 @@ ap_semver_bump() {
   esac
 }
 
-# ap_latest_tag <repo-root> — latest v* tag, normalized to vX.Y.Z (empty when no tags)
+# ap_latest_tag <repo-root> — latest v* tag by sort -V (SemVer or CalVer; empty when no tags)
 ap_latest_tag() {
   git -C "$1" tag -l 'v*' 2>/dev/null | sort -V | tail -n 1
 }
 
-# ap_pack_bump <pack> <range> — highest bump among commits in <range> whose changed paths
-# touch <pack> (payload) or infra. Prints major|minor|patch|none.
+# ap_pack_bump <pack> <range> <repo> — highest bump among commits in <range> whose changed
+# paths touch <pack> (payload) or infra. Prints major|minor|patch|none.
 ap_pack_bump() {
-  _ap_pack=$1; _ap_range=$2
+  _ap_pack=$1; _ap_range=$2; _ap_repo=$3
   _ap_best=none
-  for _ap_c in $(git log --format=%H "$_ap_range"); do
+  for _ap_c in $(git -C "$_ap_repo" log --format=%H "$_ap_range"); do
     _ap_touched=0
     while IFS= read -r _ap_p; do
       [ -n "$_ap_p" ] || continue
@@ -97,10 +98,10 @@ ap_pack_bump() {
         break
       fi
     done <<_ap_EOF
-$(git diff-tree --no-commit-id --name-only -r "$_ap_c")
+$(git -C "$_ap_repo" diff-tree --no-commit-id --name-only -r "$_ap_c")
 _ap_EOF
     if [ "$_ap_touched" = "1" ]; then
-      _ap_b=$(ap_bump_of_message "$(git log -1 --format=%B "$_ap_c")")
+      _ap_b=$(ap_bump_of_message "$(git -C "$_ap_repo" log -1 --format=%B "$_ap_c")")
       if [ "$_ap_b" = "none" ]; then _ap_b="patch"; fi   # path-changed without prefix -> patch
       _ap_best=$(ap_highest_bump "$_ap_best" "$_ap_b")
     fi
@@ -108,25 +109,39 @@ _ap_EOF
   echo "$_ap_best"
 }
 
-# ap_release_pack <pack> <repo-root> <out-dir> — compute the pack version from
-# conventional commits since the latest v* tag, build packs/<pack>.tar.gz (top-level
-# <pack>/ with payload + pack.conf + install.sh + vendored install-lib.sh, repo-only
-# files stripped), and write <pack>.meta.json {version, description, asset, sha256}.
+# ap_release_pack <pack> <repo-root> <out-dir> — compute the pack version, build
+# packs/<pack>.tar.gz (top-level <pack>/ with payload + pack.conf + install.sh + vendored
+# install-lib.sh, repo-only files stripped), and write <pack>.meta.json {version,
+# description, asset, sha256}.
+# Version: env PACK_PREV_VERSION (the pack's version in the previous release manifest) is
+# the seed, bumped by the highest conventional-commit bump among commits since the latest
+# v* tag that touch the pack (or infra). PACK_PREV_VERSION unset = the pack's first release
+# = exactly v1.0.0. The repo tag is only a CalVer release cursor and never seeds pack
+# versions.
 ap_release_pack() {
   _ap_pack=$1; _ap_repo=$2; _ap_out=$3
   _ap_dir="$_ap_repo/packs/$_ap_pack"
   [ -d "$_ap_dir" ] || { echo "ap_release_pack: no pack dir $_ap_dir" >&2; exit 1; }
 
-  _ap_seed=$(ap_latest_tag "$_ap_repo")
-  [ -n "$_ap_seed" ] || _ap_seed="v0.0.0"
-  if [ -n "$_ap_seed" ] && [ "$_ap_seed" != "v0.0.0" ]; then
-    _ap_range="$_ap_seed..HEAD"
+  _ap_tag=$(ap_latest_tag "$_ap_repo")
+  if [ -n "$_ap_tag" ]; then
+    _ap_range="$_ap_tag..HEAD"
   else
     _ap_range="HEAD"
   fi
-  _ap_bump=$(ap_pack_bump "$_ap_pack" "$_ap_range")
-  if [ "$_ap_bump" = "none" ]; then _ap_bump="patch"; fi
-  _ap_version=$(ap_semver_bump "$_ap_seed" "$_ap_bump")
+  if [ -z "${PACK_PREV_VERSION:-}" ]; then
+    _ap_version="v1.0.0"
+    _ap_note="first release"
+  else
+    case "$PACK_PREV_VERSION" in
+      v[0-9]*.[0-9]*.[0-9]*) _ap_seed=$PACK_PREV_VERSION ;;
+      *) echo "ap_release_pack: PACK_PREV_VERSION must be vX.Y.Z, got '$PACK_PREV_VERSION'" >&2; exit 1 ;;
+    esac
+    _ap_bump=$(ap_pack_bump "$_ap_pack" "$_ap_range" "$_ap_repo")
+    if [ "$_ap_bump" = "none" ]; then _ap_bump="patch"; fi
+    _ap_version=$(ap_semver_bump "$_ap_seed" "$_ap_bump")
+    _ap_note="bump $_ap_bump from seed $_ap_seed"
+  fi
 
   _ap_stage=$(mktemp -d)
   # shellcheck disable=SC2064  # expand now — $PACK name is fixed by the caller
@@ -164,5 +179,5 @@ with open(out, "w", encoding="utf-8") as f:
               f, indent=2, sort_keys=True, ensure_ascii=False)
     f.write("\n")
 PY
-  echo "pack $_ap_pack: version $_ap_version (bump $_ap_bump from seed $_ap_seed) -> $_ap_out/packs/$_ap_pack.tar.gz"
+  echo "pack $_ap_pack: version $_ap_version ($_ap_note) -> $_ap_out/packs/$_ap_pack.tar.gz"
 }

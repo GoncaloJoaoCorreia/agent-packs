@@ -204,6 +204,43 @@ det2_packs=$(printf '%s\n' "$det2" | sed -n 's/^packs=//p')
 echo "ok: payload diff -> packs=alpha (exact)"
 rm -rf "$rd_tmp"
 
+echo "== ap_release_pack version seeding (first release v1.0.0 / PACK_PREV_VERSION seed) =="
+ap_tmp="$smoke_tmp/release-pack"
+git init -q "$ap_tmp"
+mkdir -p "$ap_tmp/packs/alpha" "$ap_tmp/scripts"
+: > "$ap_tmp/packs/alpha/pack.conf"; echo x > "$ap_tmp/packs/alpha/payload.txt"; : > "$ap_tmp/scripts/install-lib.sh"
+git -C "$ap_tmp" add -A
+git -C "$ap_tmp" -c commit.gpgsign=false -c user.email=validate@local -c user.name=validate commit -qm 'chore: base'
+git -C "$ap_tmp" tag v2026.12.9   # CalVer repo cursor — must NOT seed the pack version
+echo y > "$ap_tmp/packs/alpha/payload.txt"
+git -C "$ap_tmp" add -A
+git -C "$ap_tmp" -c commit.gpgsign=false -c user.email=validate@local -c user.name=validate commit -qm 'feat(alpha): x'
+ap_meta_version() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$1"; }
+# first release: PACK_PREV_VERSION unset -> exactly v1.0.0, regardless of repo tag / feat commit
+( unset PACK_PREV_VERSION; ap_release_pack alpha "$ap_tmp" "$ap_tmp/out1" >/dev/null )
+v=$(ap_meta_version "$ap_tmp/out1/alpha.meta.json")
+[ "$v" = "v1.0.0" ] || { echo "FAIL: ap_release_pack first release: got $v want v1.0.0" >&2; exit 1; }
+echo "ok: first release (PACK_PREV_VERSION unset) is v1.0.0 even with a CalVer tag + feat commit"
+# seeded: PACK_PREV_VERSION=v2.2.0 + feat since the tag -> minor -> v2.3.0
+( PACK_PREV_VERSION=v2.2.0 ap_release_pack alpha "$ap_tmp" "$ap_tmp/out2" >/dev/null )
+v=$(ap_meta_version "$ap_tmp/out2/alpha.meta.json")
+[ "$v" = "v2.3.0" ] || { echo "FAIL: ap_release_pack seeded feat: got $v want v2.3.0" >&2; exit 1; }
+echo "ok: PACK_PREV_VERSION=v2.2.0 + feat -> v2.3.0 (repo tag not used as seed)"
+git -C "$ap_tmp" tag v2026.12.10
+echo z > "$ap_tmp/packs/alpha/payload.txt"
+git -C "$ap_tmp" add -A
+git -C "$ap_tmp" -c commit.gpgsign=false -c user.email=validate@local -c user.name=validate commit -qm 'fix(alpha): y'
+( PACK_PREV_VERSION=v2.2.0 ap_release_pack alpha "$ap_tmp" "$ap_tmp/out3" >/dev/null )
+v=$(ap_meta_version "$ap_tmp/out3/alpha.meta.json")
+[ "$v" = "v2.2.1" ] || { echo "FAIL: ap_release_pack seeded fix: got $v want v2.2.1" >&2; exit 1; }
+echo "ok: PACK_PREV_VERSION=v2.2.0 + fix -> v2.2.1"
+# invalid seed -> hard fail
+if ( PACK_PREV_VERSION=banana ap_release_pack alpha "$ap_tmp" "$ap_tmp/out4" ) 2>/dev/null; then
+  echo "FAIL: ap_release_pack accepted PACK_PREV_VERSION=banana" >&2; exit 1
+fi
+echo "ok: invalid PACK_PREV_VERSION fails cleanly"
+rm -rf "$ap_tmp"
+
 echo "== assemble-manifest.py unit test (changed + carried-over entries) =="
 am_tmp="$smoke_tmp/assemble"
 mkdir -p "$am_tmp/artifacts/packs" "$am_tmp/repo/packs/alpha" "$am_tmp/repo/packs/beta"
@@ -239,7 +276,13 @@ echo "== release-mode installer E2E (offline, file:// fake release base) =="
 e2e="$smoke_tmp/release-e2e"
 mkdir -p "$e2e"
 # build the open-driver pack tarball + meta fragment with the REAL pack release script
-REPO_ROOT="$PWD" OUT_DIR="$e2e/artifacts" sh packs/open-driver/scripts/release.sh
+# (PACK_PREV_VERSION set -> bump-from-prev path; without it the pack builds as v1.0.0)
+REPO_ROOT="$PWD" OUT_DIR="$e2e/artifacts" PACK_PREV_VERSION="v2.1.1" sh packs/open-driver/scripts/release.sh
+# first-release path: no PACK_PREV_VERSION -> meta version is exactly v1.0.0
+env -u PACK_PREV_VERSION REPO_ROOT="$PWD" OUT_DIR="$e2e/artifacts-first" sh packs/open-driver/scripts/release.sh >/dev/null
+first_v=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$e2e/artifacts-first/open-driver.meta.json")
+[ "$first_v" = "v1.0.0" ] || { echo "FAIL: first-release build version '$first_v' != v1.0.0" >&2; exit 1; }
+echo "ok: pack release.sh without PACK_PREV_VERSION builds as v1.0.0 (first release)"
 python3 scripts/assemble-manifest.py --out "$e2e/artifacts/manifest.json" --release v9.9.9 \
   --artifacts "$e2e/artifacts" --changed open-driver --repo-root "$PWD" >/dev/null
 # lay out the fake release base (latest/download + download/<tag>) and fake releases API
