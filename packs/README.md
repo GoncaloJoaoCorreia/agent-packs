@@ -112,8 +112,9 @@ to compute its version and build its tarball, assembles `manifest.json`
 (`scripts/assemble-manifest.py`), then tags and publishes. The installer's release mode
 fetches `releases/latest/download/manifest.json` (0 API calls), downloads the selected
 packs' tarballs, verifies each sha256 against the manifest entry, extracts, and dispatches
-to the vendored `install.sh`. `PACK@<version>` pins an older release tag (1 paginated
-releases-API call + direct manifest downloads).
+to the vendored `install.sh`. `PACK@<version>` pins an older release tag (direct per-tag
+API lookup first — the list endpoint lags just-published releases — then the paginated
+releases-API list; plus direct manifest downloads).
 
 ## Adding a pack
 

@@ -11,8 +11,9 @@
 #           release's manifest.json from releases/latest/download/ (0 API calls), then per
 #           selected pack downloads its <name>.tar.gz from the release, verifies the
 #           sha256 against the manifest entry, extracts, and dispatches to the pack's
-#           vendored install.sh. PACK@<version> pins a release tag (1 paginated API call to
-#           list releases + direct manifest downloads).
+#           vendored install.sh. PACK@<version> pins a release tag (direct per-tag API
+#           lookup first, then the paginated list-releases API + direct manifest
+#           downloads).
 #
 # Usage: install.sh [PACK[@VERSION] ...] [--source|--release] [--dest DIR] [--no-plugin] [--list] [-h|--help]
 #
@@ -190,9 +191,22 @@ api_list_releases() {
   curl -fsSL "$url" 2>/dev/null
 }
 
-# resolve_tag <version> — print the release tag matching a PACK@<version> pin (v optional)
+# resolve_tag <version> — print the release tag matching a PACK@<version> pin (v optional).
+# Tries the direct per-tag endpoint first: the list-releases endpoint is cached and can lag
+# a just-published release by a minute, while releases/tags/<tag> answers immediately.
 resolve_tag() {
   case "$1" in v*) want="$1" ;; *) want="v$1" ;; esac
+  case "$API_BASE" in
+    file://*) ;;  # offline test bases carry no per-tag files — list only
+    *)
+      json=$(curl -fsSL "$API_BASE/releases/tags/$want" 2>/dev/null) || json=""
+      tag=$(printf '%s' "$json" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | grep -Fx "$want" | head -n 1)
+      if [ -n "$tag" ]; then
+        echo "$tag"
+        return 0
+      fi
+      ;;
+  esac
   page=1
   while [ "$page" -le 50 ]; do
     json=$(api_list_releases "$page") || return 1
