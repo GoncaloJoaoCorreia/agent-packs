@@ -157,7 +157,7 @@ rl_check "classify other pack"     "$(ap_classify_path packs/skills/skills/x.md 
 rl_check "classify infra install"  "$(ap_classify_path install.sh open-driver)" infra
 rl_check "classify infra scripts"  "$(ap_classify_path scripts/validate.sh open-driver)" infra
 rl_check "classify infra workflow" "$(ap_classify_path .github/workflows/test.yml open-driver)" infra
-rl_check "classify packs/README"   "$(ap_classify_path packs/README.md open-driver)" infra
+rl_check "classify packs/README"   "$(ap_classify_path packs/README.md open-driver)" docs
 rl_check "classify root docs"      "$(ap_classify_path README.md open-driver)" docs
 rl_check "bump feat"               "$(ap_bump_of_message 'feat(open-driver): add x')" minor
 rl_check "bump feat bare"          "$(ap_bump_of_message 'feat: add x')" minor

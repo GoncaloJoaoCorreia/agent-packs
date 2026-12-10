@@ -4,7 +4,7 @@ name: release
 #   1. validate the repo (./scripts/validate.sh)
 #   2. classify the push diff (scripts/release-detect.sh, baseline = previous main SHA,
 #      fallback latest v* tag): packs/<name>/** payload paths -> that pack; infra paths
-#      (install.sh, scripts/**, workflows, packs/README.md) -> all packs; docs-only ->
+#      (install.sh, scripts/**, workflows) -> all packs; docs-only ->
 #      exit 0, no release
 #   3. per changed pack run pack-owned packs/<name>/scripts/release.sh: per-pack version
 #      from conventional commits since the latest v* tag (feat->minor, fix->patch,
