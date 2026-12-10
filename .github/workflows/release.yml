@@ -14,11 +14,12 @@ name: release
 #      install.sh + vendored install-lib.sh, repo-only stripped) + a meta fragment
 #      {version, description, asset, sha256}. vibe-skills' release.sh also publishes to
 #      the cloud registry (MISTRAL_API_KEY unset -> warn + skip)
-#   4. assemble manifest.json (scripts/assemble-manifest.py); unchanged packs carry their
+#   4. assemble manifest.json + cumulative history.json (scripts/assemble-manifest.py,
+#      pack@version -> tag map for PACK@<pack version> pins); unchanged packs carry their
 #      entry + tarball over from the previous release, so every release is self-contained
 #   5. tag a CalVer release cursor vYYYY.MM.DD (auto = today UTC, .N suffix on a same-day
 #      collision; workflow_dispatch may pin vX.Y.Z / vYYYY.MM.DD[.N]) + push
-#   6. gh release create <tag> manifest.json packs/*.tar.gz
+#   6. gh release create <tag> manifest.json history.json packs/*.tar.gz
 #   7. self-test: after the latest pointer settles, install each changed pack from the new
 #      release into mktemp dests via the installer's release mode, assert meta files +
 #      versions, verify tarball checksums against the manifest, grep tarballs for
@@ -164,6 +165,11 @@ jobs:
               os.makedirs(os.path.dirname(dest), exist_ok=True)
               print(f"carrying over {name} {prev[name]['version']} ({asset}) from {os.environ['PREV_TAG']}")
               urllib.request.urlretrieve(f"{base}/{asset}", dest)
+          try:
+              urllib.request.urlretrieve(f"{base}/history.json", os.path.join(out_dir, "history.prev.json"))
+              print(f"carried over history.json from {os.environ['PREV_TAG']}")
+          except Exception:
+              print(f"no history.json in {os.environ['PREV_TAG']} — history starts fresh")
           PY
 
       - name: Compute release version
@@ -216,11 +222,16 @@ jobs:
           if [ -f artifacts/manifest.prev.json ]; then
             prev_args="--prev-manifest artifacts/manifest.prev.json"
           fi
+          prev_hist_args=""
+          if [ -f artifacts/history.prev.json ]; then
+            prev_hist_args="--prev-history artifacts/history.prev.json"
+          fi
           python3 scripts/assemble-manifest.py --out artifacts/manifest.json \
             --release "$tag_version" --artifacts artifacts \
             --changed "${{ steps.detect.outputs.packs }}" \
-            --repo-root "$PWD" $prev_args
-          cat artifacts/manifest.json
+            --repo-root "$PWD" $prev_args \
+            --history-out artifacts/history.json $prev_hist_args
+          cat artifacts/manifest.json artifacts/history.json
 
       - name: Create and push tag
         id: tag
@@ -252,7 +263,7 @@ jobs:
             header="All changes"
             body=$(git log --oneline)
           fi
-          gh release create "$tag" artifacts/manifest.json artifacts/packs/*.tar.gz \
+          gh release create "$tag" artifacts/manifest.json artifacts/history.json artifacts/packs/*.tar.gz \
             --title "$tag" \
             --notes "## $header"$'\n\n'"$body"
           echo "created release $tag with manifest.json + pack tarballs"
@@ -266,7 +277,7 @@ jobs:
           # self-test installs via releases/latest, so let the pointer settle first
           sleep 20
           t=$(mktemp -d)
-          gh release download "$tag" --dir "$t" --pattern 'manifest.json' --pattern '*.tar.gz'
+          gh release download "$tag" --dir "$t" --pattern 'manifest.json' --pattern 'history.json' --pattern '*.tar.gz'
           # manifest sanity: schema, release tag, one entry per pack with all fields
           python3 - "$t/manifest.json" "$tag" <<'PY'
           import json, sys
@@ -279,6 +290,18 @@ jobs:
                   assert e.get(k), f"{name}: missing {k}"
               assert e["asset"] == f"{name}.tar.gz", e
           print(f"ok: manifest schema=1 release={tag} packs={sorted(manifest['packs'])}")
+          PY
+          # history.json: schema + every changed pack's version maps to this release's tag
+          python3 - "$t/manifest.json" "$t/history.json" "$tag" "${{ steps.detect.outputs.packs }}" <<'PY'
+          import json, sys
+          manifest, hist, tag, changed = (json.load(open(sys.argv[1])), json.load(open(sys.argv[2])),
+                                          sys.argv[3], sys.argv[4].split())
+          assert hist["schema"] == 1, hist
+          for name in changed:
+              v = manifest["packs"][name]["version"]
+              got = hist["packs"].get(name, {}).get(v)
+              assert got == tag, f"{name}: history maps {v} to {got!r}, want {tag}"
+          print(f"ok: history.json maps changed packs {changed} at {tag}")
           PY
           # every tarball's sha256 matches its manifest entry
           python3 - "$t/manifest.json" "$t" <<'PY'
@@ -314,7 +337,9 @@ jobs:
             [ "$got" = "$want" ] || { echo "FAIL: $p: version '$got' != manifest '$want'" >&2; exit 1; }
             sh install.sh --release --dest "$t/cfgv-$p" "$p@$tag" >/dev/null
             [ "$(cat "$t/cfgv-$p/$prefix.version")" = "$want" ] || { echo "FAIL: $p@$tag version mismatch" >&2; exit 1; }
-            echo "ok: $p installed from release $tag (latest + @$tag), version $want"
+            sh install.sh --release --dest "$t/cfgp-$p" "$p@$want" >/dev/null
+            [ "$(cat "$t/cfgp-$p/$prefix.version")" = "$want" ] || { echo "FAIL: $p@$want pack-version pin via history.json mismatch" >&2; exit 1; }
+            echo "ok: $p installed from release $tag (latest + @$tag tag pin + @$want pack-version pin), version $want"
           done
           for p in ${{ steps.detect.outputs.packs }}; do
             sh install.sh --release --list | grep -q "$p" \

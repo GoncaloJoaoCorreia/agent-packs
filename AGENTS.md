@@ -75,9 +75,13 @@ scripts/
 - **Release assets convention:** each GitHub release carries `manifest.json`
   (`{schema, release, packs: {<name>: {version, description, asset, sha256}}}`) plus one
   `<name>.tar.gz` per pack (top-level `<name>/` with payload + `pack.conf` +
-  `install.sh` + a vendored `install-lib.sh`). The installer fetches the manifest
+  `install.sh` + a vendored `install-lib.sh`) plus a cumulative `history.json`
+  (`{schema, packs: {<name>: {<pack version>: <release tag>}}}` — the pack-version index
+  behind `PACK@<pack version>` pins; assembled with the manifest, carried over from the
+  previous release, fresh when there is none). The installer fetches the manifest
   unauthenticated from `releases/latest/download/` (0 API calls), and
-  `releases/download/<tag>/` for `PACK@<version>` — the repo is public, no token needed.
+  `releases/download/<tag>/` for a `PACK@<pack version>` pin (the tag is resolved from the
+  latest release's `history.json` and stays internal) — the repo is public, no token needed.
   **Releases are cut automatically by the release workflow on pushes to `main` (see
   Releases below)** — don't hand-upload assets.
 - Per-pack tarballs strip repo-only files: `scripts/`, `docs/`, pack-level
@@ -116,7 +120,8 @@ scripts/
   exactly v1.0.0) and builds `<name>.tar.gz` + a meta fragment →
   `scripts/assemble-manifest.py` merges them with carried-over unchanged packs (every
   release is self-contained) → tag + push → `gh release create` with `manifest.json` +
-  all pack tarballs → self-test (checksums vs manifest, payload hygiene, non-interactive
+  `history.json` + all pack tarballs → self-test (checksums vs manifest, history entries,
+  payload hygiene, non-interactive
   `install.sh --release` of each changed pack into a temp dir, `--list`).
 - Run `./scripts/validate.sh` locally before pushing release-relevant changes.
 - The workflow operates on remote `main` — commit + push first, or the release ships

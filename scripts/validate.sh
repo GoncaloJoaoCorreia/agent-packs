@@ -263,6 +263,32 @@ for name, e in m["packs"].items():
 print("ok: manifest schema (schema/release/packs + entry keys) and changed + carried-over entries")
 PY
 
+echo "== assemble-manifest.py history.json (cumulative + fresh start) =="
+# carried-over history: beta's old entry is preserved, alpha's new version maps to the new tag
+printf '%s\n' '{"schema":1,"packs":{"beta":{"0.1.0":"v9.9.8"}}}' > "$am_tmp/history.prev.json"
+python3 scripts/assemble-manifest.py --out "$am_tmp/manifest.json" --release v9.9.9 \
+  --artifacts "$am_tmp/artifacts" --changed alpha --repo-root "$am_tmp/repo" \
+  --prev-manifest "$am_tmp/prev.json" \
+  --history-out "$am_tmp/history.json" --prev-history "$am_tmp/history.prev.json" >/dev/null
+python3 - "$am_tmp/history.json" <<'PY'
+import json, sys
+h = json.load(open(sys.argv[1]))
+assert h["schema"] == 1 and set(h) == {"schema", "packs"}, h
+assert h["packs"]["alpha"] == {"1.2.3": "v9.9.9"}, h   # new entry at the new tag
+assert h["packs"]["beta"] == {"0.1.0": "v9.9.8"}, h     # carried over untouched
+print("ok: history.json accumulates pack@version -> tag across releases")
+PY
+# fresh start: no previous history -> only the changed packs' entries
+python3 scripts/assemble-manifest.py --out "$am_tmp/manifest.json" --release v9.9.9 \
+  --artifacts "$am_tmp/artifacts" --changed alpha --repo-root "$am_tmp/repo" \
+  --prev-manifest "$am_tmp/prev.json" --history-out "$am_tmp/history-fresh.json" >/dev/null
+python3 - "$am_tmp/history-fresh.json" <<'PY'
+import json, sys
+h = json.load(open(sys.argv[1]))
+assert h == {"schema": 1, "packs": {"alpha": {"1.2.3": "v9.9.9"}}}, h
+print("ok: history.json starts fresh when there is no previous history")
+PY
+
 echo "== docs: no stale references to the pre-manifest release flow =="
 # .plan/ is gitignored scratch from old driver runs — excluded
 if grep -rnE '\bPACK_COMPOSE\b|\bPACK_PAYLOAD\b|\bPACK_SHIP_ONLY\b|agent-packs\.tar\.gz|opencode-agents\.tar\.gz|SHA256SUMS|packs/opencode/|packs/vibe-acp/' \
@@ -284,11 +310,23 @@ first_v=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["versi
 [ "$first_v" = "v1.0.0" ] || { echo "FAIL: first-release build version '$first_v' != v1.0.0" >&2; exit 1; }
 echo "ok: pack release.sh without PACK_PREV_VERSION builds as v1.0.0 (first release)"
 python3 scripts/assemble-manifest.py --out "$e2e/artifacts/manifest.json" --release v9.9.9 \
-  --artifacts "$e2e/artifacts" --changed open-driver --repo-root "$PWD" >/dev/null
+  --artifacts "$e2e/artifacts" --changed open-driver --repo-root "$PWD" \
+  --history-out "$e2e/artifacts/history.json" >/dev/null
 # lay out the fake release base (latest/download + download/<tag>) and fake releases API
 mkdir -p "$e2e/rel/latest/download" "$e2e/rel/download/v9.9.9" "$e2e/api"
 cp "$e2e/artifacts/manifest.json" "$e2e/rel/latest/download/manifest.json"
 cp "$e2e/artifacts/manifest.json" "$e2e/rel/download/v9.9.9/manifest.json"
+# fake cumulative history.json: the built version lives at v9.9.9, v2.1.1 at v9.9.8
+python3 - "$e2e/artifacts/manifest.json" "$e2e/artifacts/history.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1]))
+nv = m["packs"]["open-driver"]["version"]
+h = json.load(open(sys.argv[2]))
+h["packs"]["open-driver"]["v2.1.1"] = "v9.9.8"
+json.dump(h, open(sys.argv[2], "w"), indent=2, sort_keys=True, ensure_ascii=False)
+PY
+cp "$e2e/artifacts/history.json" "$e2e/rel/latest/download/history.json"
+cp "$e2e/artifacts/history.json" "$e2e/rel/download/v9.9.9/history.json"
 # release assets are bare filenames (gh upload keeps only the basename)
 cp "$e2e/artifacts/packs/open-driver.tar.gz" "$e2e/rel/latest/download/"
 cp "$e2e/artifacts/packs/open-driver.tar.gz" "$e2e/rel/download/v9.9.9/"
@@ -336,6 +374,17 @@ AGENT_PACKS_RELEASE_BASE="file://$e2e/rel" AGENT_PACKS_API="file://$e2e/api" \
 [ "$(cat "$e2e/cfg2/agent-packs.open-driver.version")" = "$want" ] \
   || { echo "FAIL: open-driver@v9.9.9 pinned install version mismatch" >&2; exit 1; }
 echo "ok: pack@version pinned install resolves via the releases API + tag manifest"
+# pack-version pins resolve through history.json (0 API calls): old version -> v9.9.8, latest -> v9.9.9
+AGENT_PACKS_RELEASE_BASE="file://$e2e/rel" AGENT_PACKS_API="file://$e2e/api" \
+  sh install.sh --release --dest "$e2e/cfg-hist" open-driver@v2.1.1 >/dev/null
+[ "$(cat "$e2e/cfg-hist/agent-packs.open-driver.version")" = "v2.1.1" ] \
+  || { echo "FAIL: open-driver@v2.1.1 history pin version mismatch" >&2; exit 1; }
+echo "ok: pack-version pin @v2.1.1 resolves via history.json to the v9.9.8 release"
+AGENT_PACKS_RELEASE_BASE="file://$e2e/rel" AGENT_PACKS_API="file://$e2e/api" \
+  sh install.sh --release --dest "$e2e/cfg-hist2" "open-driver@$want" >/dev/null
+[ "$(cat "$e2e/cfg-hist2/agent-packs.open-driver.version")" = "$want" ] \
+  || { echo "FAIL: open-driver@$want history pin (latest) mismatch" >&2; exit 1; }
+echo "ok: pack-version pin @$want resolves via history.json to the v9.9.9 release"
 if AGENT_PACKS_RELEASE_BASE="file://$e2e/rel" AGENT_PACKS_API="file://$e2e/api" \
    sh install.sh --release --dest "$e2e/cfg3" open-driver@v0.0.1 >/dev/null 2>&1; then
   echo "FAIL: open-driver@v0.0.1 (unknown version) should have failed" >&2
